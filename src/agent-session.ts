@@ -24,15 +24,16 @@ export function postActivity(gql: Gql, sessionId: string, activity: Activity): P
 }
 
 // A tool use, shown in the session as "action parameter". An ephemeral one is replaced by the next activity.
+// With a result, Linear shows it as a finished row: "Ran npm test" and "41 passed".
 export function postAction(
-  gql: Gql, sessionId: string, a: { action: string; parameter: string; ephemeral?: boolean },
+  gql: Gql, sessionId: string, a: { action: string; parameter: string; result?: string; ephemeral?: boolean },
 ): Promise<void> {
   return mutate(gql, "agentActivityCreate",
     `mutation($input: AgentActivityCreateInput!) { agentActivityCreate(input: $input) { success } }`,
     {
       input: {
         agentSessionId: sessionId,
-        content: { type: "action", action: a.action, parameter: a.parameter },
+        content: { type: "action", action: a.action, parameter: a.parameter, ...(a.result !== undefined && { result: a.result }) },
         ephemeral: a.ephemeral,
       },
     });

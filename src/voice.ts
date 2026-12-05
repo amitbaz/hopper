@@ -77,6 +77,9 @@ export const LIVE = {
   other: "Using",
 };
 
+// A check the agent ran, as a finished row in the session: "Ran npm test", with its result.
+export const RAN = "Ran";
+
 // Diagnostics: the session, not the public run log, is where a person sees inside a run.
 
 // Leads the agent's own text, which follows in a code block.
@@ -94,7 +97,7 @@ export const mergedNext = (done: Ref[], next: Ref[]) =>
 // Closing
 
 const prLine = (prUrl: string) => (prUrl ? `Pull request to review: ${prUrl}` : "");
-const prUp = (prUrl: string) => (prUrl ? `PR is up: ${prUrl}` : "");
+const readyForReview = (prUrl: string) => (prUrl ? `Ready for review: ${prUrl}` : "");
 
 // What happened, what is safe, the next step, and the run link last.
 export const failure = (reason: string, runUrl: string, note = "") =>
@@ -107,15 +110,16 @@ export function closing(outcome: { kind: "stopped" } | { kind: "failed"; reason:
     : { type: "error", body: failure(outcome.reason, o.runUrl, o.note) };
 }
 
-// The hand-off: the PR, then one line per decision I made that would have been the person's, the agent's summary,
-// open review findings, and the CI note.
+// The hand-off: the agent's short summary (what changed, then anything not checked), one line per decision I made
+// that would have been the person's, open review findings, the CI note, and last the PR to review. A decision's
+// reason stays in the PR and the ledger comment; the checks are rows in the session, posted just before.
 export const handOff = (
   summary: string, o: { decided?: { text: string; why: string }[]; open: number; prUrl: string; ciNote: string },
 ) =>
   paragraphs(
-    prUp(o.prUrl),
-    (o.decided ?? []).map((d) => `- ${DECISION.mine}: ${d.text.replace(/\.$/, "")}. ${d.why}`).join("\n"),
-    summary, o.open > 0 ? reviewOpenNote(o.open) : "", o.ciNote,
+    summary,
+    (o.decided ?? []).map((d) => `- ${DECISION.mine}: ${d.text.replace(/\.$/, "")}`).join("\n"),
+    o.open > 0 ? reviewOpenNote(o.open) : "", o.ciNote, readyForReview(o.prUrl),
   );
 
 export const specBuilt = (merged: Ref[], prUrl: string, ciNote: string) =>

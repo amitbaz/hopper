@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asLoopResult, DECISIONS_MAX, resumeWork, work, workSchema, WORK_STATION, WORK_TIMEOUT_MS, type WorkResult } from "../../src/stations/work.ts";
+import { asLoopResult, DECISIONS_MAX, resumeWork, SUMMARY_MAX, work, workSchema, WORK_STATION, WORK_TIMEOUT_MS, type WorkResult } from "../../src/stations/work.ts";
 import { decideBody } from "../../src/voice.ts";
 import type { Ticket } from "../../src/linear.ts";
 import type { AgentInput, GitDeps, Kit } from "../../src/foreman.ts";
@@ -43,6 +43,13 @@ test("workSchema rejects done without a headline", () => {
   assert.equal(workSchema.safeParse({ ...done, headline: undefined }).success, false);
   assert.equal(workSchema.safeParse({ ...done, headline: "" }).success, false);
   assert.equal(workSchema.safeParse({ ...done, headline: "x".repeat(61) }).success, false);
+});
+
+test("workSchema caps a done summary at SUMMARY_MAX characters", () => {
+  const done = { status: "done", headline: "h", summary: "x".repeat(SUMMARY_MAX), brief: "B" };
+  assert.equal(SUMMARY_MAX, 300);
+  assert.equal(workSchema.safeParse(done).success, true);
+  assert.equal(workSchema.safeParse({ ...done, summary: "x".repeat(SUMMARY_MAX + 1) }).success, false);
 });
 
 test("WORK_STATION: its own name, model, schema and limit", () => {

@@ -370,6 +370,14 @@ test("postAction sends an action activity, ephemeral when asked", async () => {
   });
 });
 
+test("postAction carries a result when given one, as a finished row", async () => {
+  const { gql, calls } = fakeGql({ agentActivityCreate: { success: true } });
+  await postAction(gql, "sess", { action: "Ran", parameter: "npm test", result: "41 passed" });
+  assert.deepEqual(calls[0].variables, {
+    input: { agentSessionId: "sess", content: { type: "action", action: "Ran", parameter: "npm test", result: "41 passed" }, ephemeral: undefined },
+  });
+});
+
 test("setPlan sends the whole checklist and setSummary the title", async () => {
   const { gql, calls } = fakeGql({ agentSessionUpdate: { success: true } });
   const plan = [{ content: "Triage", status: "completed" as const }, { content: "Implement", status: "inProgress" as const }];

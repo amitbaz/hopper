@@ -3,8 +3,9 @@
 // Nothing here goes to the Actions log, which can be public.
 import type { PlanStatus, PlanStep } from "./agent-session.ts";
 import type { Linear } from "./foreman.ts";
+import type { Check } from "./outcome.ts";
 import { cut } from "./ledger.ts";
-import { HEADLINE, HEADLINE_MAX, LIVE, STEP_MAX, stillWorking } from "./voice.ts";
+import { HEADLINE, HEADLINE_MAX, LIVE, RAN, STEP_MAX, stillWorking } from "./voice.ts";
 
 export const LIVE_EVERY_MS = 20_000;
 // Linear marks a session stale 30 minutes after its last activity.
@@ -68,6 +69,8 @@ export type Progress = {
   // Called every minute while an agent runs: posts a check-in once nothing was posted for CHECK_IN_AFTER_MS.
   checkIn(minutes: number): void;
   link(label: string, url: string): Promise<void>;
+  // Each check the agent ran, as a permanent row with its result, in order.
+  ran(checks: Check[]): Promise<void>;
   summary(text: string): Promise<void>;
   // From now on live() maps the agent's TodoWrite to the checklist steps, and, after the first file edit, the headline.
   followTodos(): void;
@@ -208,6 +211,14 @@ export function createProgress(o: {
     },
     link(label, url) {
       return send("adding a link", () => o.linear.addLink(o.sessionId, label, url));
+    },
+    ran(checks) {
+      quiet();
+      const one = (text: string) => cut(o.redact(text).replace(/\s+/g, " ").trim(), PARAMETER_MAX);
+      for (const c of checks) {
+        void send("posting a check", () => o.linear.postAction(o.sessionId, { action: `${prefix}${RAN}`, parameter: one(c.command), result: one(c.result) }));
+      }
+      return queue;
     },
     summary(text) {
       const t = text.replace(/\s+/g, " ").trim();

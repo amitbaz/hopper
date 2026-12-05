@@ -63,7 +63,7 @@ What decides what Hopper does, in order:
 
 1. **The person's words.** If the mention or reply asks for something, Hopper does that.
    - **"triage this"**: triage only. Hopper reads the ticket and gives a verdict: build it, won't do, needs information, or needs a person. It records the decisions that are Amit's and the folded brief in the ledger, moves the ticket out of Triage, and stops. No code.
-   - **"implement this"** (or "build this", "go"): build. Amit has said to go, so decisions that would be his are made by Hopper and flagged as "I decided" lines at the top of the hand-off and in the PR, instead of asked.
+   - **"implement this"** (or "build this", "go"): build. Amit has said to go, so decisions that would be his are made by Hopper and flagged as "I decided" lines in the hand-off and in the PR, instead of asked.
    - **"what do you think, what are the trade-offs?"**: discuss. Hopper answers in the thread with the options, what each trades off, and its pick. No code. The ticket's state doesn't move. Decisions settled in the discussion go into the ledger.
 2. **The ticket's state.** A plain delegation on a ticket in **Triage** means triage only, because the team hasn't accepted the work yet. **The `design` label is removed entirely**, for tickets and specs: asking in words ("show me the design first") replaces it. Its handling in code (`hasDesignLabel`, `designLabelId`, and the label removal in `src/stations/triage.ts`) and its mentions in `docs/setup.md` and the README go.
 3. **Hopper's judgment.** Otherwise Hopper picks a mode:
@@ -100,7 +100,7 @@ The board shows current state in place. Nobody has to read it top to bottom as a
 **The thread** carries only three kinds of post:
 
 1. **You decide**: one `elicitation` per round, listing every open decision of Amit's (at most 5), numbered, each in one line: Hopper's pick and why. It ends with the rule, printed in the post: "Reply about any you want to change. The rest go with my picks." It carries one `select` option, **Take all my picks**. Any subset is changed in words ("2: keep them", "why not a Durable Object for 1?"). Decisions the reply doesn't mention take Hopper's pick, answers are applied, and a question in the reply is answered before Hopper builds; each such answer is one more post. Per-decision buttons were rejected because buttons can only offer fixed combinations, not any subset.
-2. **Hand-off**: one `response` when the work ends. It says what Amit gets, the decisions Hopper made (one line each), anything not checked, and the PR. Checks, review and details live in the PR body.
+2. **Hand-off**: one `response` when the work ends. It says what changed in one sentence, anything not checked, the decisions Hopper made (one line each, without the reason, which stays in the PR and the ledger), and last "Ready for review" with the PR. The agent's part is at most 300 characters, enforced by the result schema. Just before it, each check the agent ran is posted as a permanent `action` row with its `result` ("Ran `npm test`: 41 passed"), as Cyrus's card shows them (BAZ-194). Review and details live in the PR body.
 3. **Stopped or failed**: one `response` (stopped) or `error` (failed) that makes sense on its own, because an `error` clears the plan. It says what happened, what is safe, and the next step.
 
 A discussion answer is a fourth kind, used only in discuss mode.
