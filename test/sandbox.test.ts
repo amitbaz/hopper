@@ -316,3 +316,22 @@ test("a resumed session after another station still resets the worktree first", 
   assert.equal(w.resumes.length, 1);
   assert.ok(w.logs.includes("switching stations took 0.0s"));
 });
+
+test("each station's prompt passes through attach, with the job's box, before it reaches the agent", async () => {
+  const sent: string[] = [], seen: unknown[] = [];
+  const box: Box = {
+    run: async (o) => { sent.push(o.prompt); return { stdout: reply(1), sessionId: ID }; },
+    resume: async (o) => { sent.push(o.prompt); return { stdout: reply(2), sessionId: ID }; },
+    // The switch between stations checks the branch it lands on.
+    exec: async (c) => ({ stdout: c.includes("rev-parse") ? `${TICKET}\n` : "", stderr: "", exitCode: 0 }),
+    close: async () => ({}),
+  };
+  const session = createJobSandbox({
+    open: async () => box, now: () => 0, log: () => {},
+    attach: async (b, prompt) => { seen.push(b); return `${prompt}+files`; },
+  });
+  await session.session(station("work"), { branch: TICKET, prompt: "p1", signal: signal() });
+  await session.session(station("work"), { branch: TICKET, prompt: "p2", signal: signal(), resume: ID });
+  assert.deepEqual(sent, ["p1+files", "p2+files"]);
+  assert.deepEqual(seen, [box, box]);
+});

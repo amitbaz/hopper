@@ -303,3 +303,13 @@ On 2026-12-05 the `sandcastle-dummy` runs for BAZ-177 to BAZ-182 showed that eve
 | The fetch step leaves the same refs a full checkout did (every `refs/remotes/origin/*`, unshallowed) and prints nothing but the mask line | **tested locally** against `sandcastle-dummy`: 9 remote refs, full history, no output; a failure prints only the fixed error |
 | A real run's log has no `[new branch]` line, and the Lines still find their branches (ticket, spec, earlier PR branch) | **untested on real services** |
 | `github.token` reaches the composite action and can read a private target | **untested on real services** |
+
+## Attached images (BAZ-193)
+
+Links on `uploads.linear.app` answer 401 without a token, so an agent could not open a ticket's images. Before each station's prompt reaches the agent, the host fetches each linked upload with the app's Linear token (`createLinear().upload`, that host over https only, a redirect followed once without the token), copies it to `/tmp/linear-uploads/` in the sandbox, and appends an `ATTACHMENTS` list of the local copies. Images (PNG, JPEG, GIF, WebP) and PDFs only, up to 10 files of 10 MB each per job. Unit tests cover it with a fake fetch and a fake sandbox.
+
+| Check | Result |
+|---|---|
+| The app's client-credentials token is accepted by `uploads.linear.app` | **not tested** |
+| Whether `uploads.linear.app` serves the file or redirects to signed storage | **not tested**: both are handled |
+| `base64 -d` exists in the sandbox and the agent opens the copy with its Read tool | **not tested** |
