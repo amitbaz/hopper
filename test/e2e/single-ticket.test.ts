@@ -11,11 +11,12 @@ const STATES = [
   { id: "prog", name: "In Progress", type: "started", position: 1 },
   { id: "review", name: "In Review", type: "started", position: 2 },
 ];
-const BRIEF = { author: "Foreman", authorId: IDS.foremanId, authorUrl: null, body: "*Triage note*\n\n## Agent Brief\n\nDo it.", createdAt: "2026-12-04T10:00:00Z" };
-const GOOD_LOG = ["creating the sandbox took 60.0s", "triage took 20.0s", "switching stations took 1.0s", "implement took 50.0s", "switching stations took 1.0s", "review took 30.0s", "switching stations took 1.0s", "pr took 10.0s", "Result: done"]
+const NOTE = { id: "c1", author: "Foreman", authorId: IDS.foremanId, authorUrl: null, body: "*Triage note*\n\n## Agent Brief\n\nDo it.", createdAt: "2026-12-04T10:00:00Z" };
+const REPLY = { authorId: IDS.foremanId, body: "PR ready: one file added." };
+const GOOD_LOG = ["creating the sandbox took 60.0s", "work took 70.0s", "switching stations took 1.0s", "review took 30.0s", "switching stations took 1.0s", "pr took 10.0s", "Result: done"]
   .map((l) => `start\tRun\t2026-12-04T10:00:00Z ${l}`).join("\n");
 
-function world(o: { author?: string; ci?: string; log?: string; state?: string } = {}) {
+function world(o: { author?: string; ci?: string; log?: string; state?: string; comments?: unknown[]; replies?: typeof REPLY[] } = {}) {
   const gh = fakeGitHub();
   const lin = fakeLinear();
   lin.linear.delegate = async (id) => {
@@ -26,8 +27,9 @@ function world(o: { author?: string; ci?: string; log?: string; state?: string }
     for (const b of ["eng-1-test", "eng-1-test-2", "eng-1-testing"]) gh.branches.add(b);
   };
   lin.linear.ticket = async () => ({
-    state: STATES.find((s) => s.id === (o.state ?? "review"))!, teamStates: STATES, comments: [BRIEF],
+    state: STATES.find((s) => s.id === (o.state ?? "review"))!, teamStates: STATES, comments: o.comments ?? [],
   }) as unknown as Ticket;
+  lin.state.view = { replies: o.replies ?? [REPLY], activities: [] };
   gh.github.runsForSha = async () => [{ id: 10, url: "https://github.example/run/10", event: "pull_request", status: "completed", conclusion: o.ci ?? "success" }];
   const out: string[] = [];
   const deps = {
@@ -51,7 +53,15 @@ test("onTicketBranch: the ticket's branch or a numbered retry of it, nothing els
   assert.equal(onTicketBranch("eng-1-testing", "eng-1-test"), false);
 });
 
-test("single-ticket: passes on a marked, delegated ticket that ends In Review with the App's PR and green CI", async () => {
+test("onTicketBranch: Linear prefixes the branch name per viewer, so the Foreman's prefix differs from the suite's", () => {
+  assert.equal(onTicketBranch("hopper/eng-1-test", "someone/eng-1-test"), true);
+  assert.equal(onTicketBranch("hopper/eng-1-test-2", "someone/eng-1-test"), true);
+  assert.equal(onTicketBranch("eng-1-test", "someone/eng-1-test"), true);
+  assert.equal(onTicketBranch("hopper/eng-1-testing", "someone/eng-1-test"), false);
+  assert.equal(onTicketBranch("hopper/eng-12-test", "someone/eng-1-test"), false);
+});
+
+test("single-ticket: passes on a marked, delegated ticket that ends In Review with no triage note, one reply in the thread, and the App's PR and green CI", async () => {
   const w = world();
   const r = await runSuite(w.deps, { ref: "feature", only: ["single-ticket"] });
   assert.equal(r.code, 0, w.out.join("\n"));
@@ -65,11 +75,11 @@ test("single-ticket: passes on a marked, delegated ticket that ends In Review wi
 });
 
 test("single-ticket: reports every failed check, and still cleans up", async () => {
-  const w = world({ author: "github-actions[bot]", ci: "action_required", state: "prog", log: GOOD_LOG + "\ncreating the sandbox took 9.0s" });
-  const r = await runSuite(w.deps, { ref: "feature" });
+  const w = world({ author: "github-actions[bot]", ci: "action_required", state: "prog", comments: [NOTE], replies: [REPLY, REPLY, { authorId: "someone", body: "hi" }], log: GOOD_LOG + "\ncreating the sandbox took 9.0s" });
+  const r = await runSuite(w.deps, { ref: "feature", only: ["single-ticket"] });
   assert.equal(r.code, 1);
   const error = r.results[0].error!;
-  for (const want of [/not In Review/, /PR author is github-actions\[bot\]/, /waited for approval/, /expected 1 .* found 2/])
+  for (const want of [/not In Review/, /triage note comment/, /expected one Foreman reply .* found 2/, /PR author is github-actions\[bot\]/, /waited for approval/, /expected 1 .* found 2/])
     assert.match(error, want);
   assert.ok(w.lin.calls.includes("delete issue-1"));
   assert.ok(w.gh.calls.includes("close #3"));

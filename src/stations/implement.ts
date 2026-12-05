@@ -64,7 +64,10 @@ export async function implement(
 }
 
 // What the agent added since `work.start`, and what a PR would carry; counting that throws sets `error` and logs.
-export async function countWork(git: Pick<GitDeps, "countCommits">, work: Work, base: string | undefined, log: Kit["log"]): Promise<void> {
+export async function countWork(
+  git: Pick<GitDeps, "countCommits">, work: Pick<Work, "start" | "choice" | "newCommits" | "toDeliver" | "error">,
+  base: string | undefined, log: Kit["log"],
+): Promise<void> {
   if (work.start === undefined || !work.choice) return;
   try {
     work.toDeliver = work.newCommits = await git.countCommits(work.start, work.choice.branch);

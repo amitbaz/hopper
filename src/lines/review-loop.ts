@@ -27,12 +27,28 @@ export async function buildAndReview(
   ticket: Ticket, kit: Kit, deps: LoopDeps, isStopped: () => Promise<boolean>,
   o: { base?: string; extra?: PromptExtra; deadline: number; now(): number },
 ): Promise<Built> {
-  const { git } = deps;
   const work = await implement(ticket, kit, deps, isStopped, { base: o.base, extra: o.extra });
   if (work.error || work.stopped || work.result?.status !== "done" || work.toDeliver === 0 || !work.choice)
     return { work, review: { status: "not-run", rounds: 0, open: [], notes: [] }, checks: [], base: null };
   const branch = work.choice.branch;
-  let latest: Done = work.result;
+  return reviewAndFix(ticket, kit, deps, isStopped, work, {
+    ...o, fix: (findings, limitMs) => fix(ticket, kit, deps, { branch, findings, extra: o.extra, limitMs }),
+  });
+}
+
+// The loop after the work: up to MAX_REVIEWS reviews with a fix round between each. `work` holds a finished
+// done result on a branch with something to deliver. `o.fix` runs one fix round for the blocking findings.
+export async function reviewAndFix(
+  ticket: Ticket, kit: Kit, deps: Omit<LoopDeps, "runImplement">, isStopped: () => Promise<boolean>,
+  work: Work,
+  o: {
+    base?: string; extra?: PromptExtra; deadline: number; now(): number;
+    fix(findings: Finding[], limitMs: number): Promise<Result>;
+  },
+): Promise<Built> {
+  const { git } = deps;
+  const branch = work.choice!.branch;
+  let latest = work.result as Done;
   const notes: Finding[] = [];
   let rounds = 0;
   let earlier: Finding[] = [];
@@ -80,7 +96,7 @@ export async function buildAndReview(
     }
     let fixed: Result | undefined;
     try {
-      fixed = await fix(ticket, kit, deps, { branch, findings: blocking, extra: o.extra, limitMs: FIX_TIMEOUT_MS });
+      fixed = await o.fix(blocking, FIX_TIMEOUT_MS);
     } catch (err) { kit.log("the fix round", err); }
     // A stop aborts the agent, so a failed fix round may be a stop and is checked like any other.
     if (await stopped()) return finish("open", blocking, base);

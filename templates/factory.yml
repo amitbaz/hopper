@@ -8,6 +8,9 @@ permissions:
 jobs:
   factory:
     uses: amitbaz/hopper/.github/workflows/run.yml@main
+    # Minutes a job waits for your reply after asking you to decide (0 to 60).
+    with:
+      linger-minutes: 15
     secrets:
       LINEAR_CLIENT_ID: ${{ secrets.LINEAR_CLIENT_ID }}
       LINEAR_CLIENT_SECRET: ${{ secrets.LINEAR_CLIENT_SECRET }}

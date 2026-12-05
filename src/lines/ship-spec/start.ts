@@ -1,11 +1,13 @@
 // The start role: a delegated issue with open sub-issues is a spec. This job brings the spec
 // branch up to date, picks the next wave of tickets and hands their ids to the build jobs.
+import type { z } from "zod";
 import { checkConditions, forRepo, sameRepo } from "../../conditions.ts";
 import { sessionStopped, type AgentInput, type Linear, type Payload, type RunState, type SpecCarry } from "../../foreman.ts";
 import { pickStates, type Child } from "../../linear.ts";
-import { chooseBranch } from "../../outcome.ts";
+import { chooseBranch, type resultSchema } from "../../outcome.ts";
 import { merge, type MergeResult } from "../../stations/merge.ts";
 import { plan, type PlanResult } from "../../stations/plan.ts";
+import type { TriageResult } from "../../stations/triage.ts";
 import { FAILED, LINK, SAFE, SPEC_PLAN, SPEC_STARTED, building, specAlreadyMerged } from "../../voice.ts";
 import { createWatch } from "../../watch.ts";
 import type { ShipTicketDeps } from "../ship-ticket.ts";
@@ -20,7 +22,10 @@ export type SpecWaveResult =
   | { mode: "wave"; wave: WaveEntry[]; spec: SpecCarry }
   | { mode: "ended"; result: "done" | "stuck" | "stopped" | "failed" | "skipped" };
 
+// A spec's tickets keep the triage and implement stations.
 export type ShipSpecDeps = ShipTicketDeps & {
+  runTriage(a: AgentInput): Promise<TriageResult>;
+  runImplement(a: AgentInput): Promise<z.infer<typeof resultSchema>>;
   runPlan(a: AgentInput): Promise<PlanResult>;
   runMerge(a: AgentInput): Promise<MergeResult>;
   defaultBranch: string;

@@ -136,20 +136,6 @@ test("notes not readable: triage still runs, without notes", async () => {
   assert.ok(t.w.logs.includes("reading the wave notes"));
 });
 
-test("sub-ticket with design label: forces triage, coerces ready to propose, removes design, restores priorStateId, posts question, set-aside", async () => {
-  const t = building();
-  t.w.tickets[uuid(2)].labels = [{ id: "lbl-design", name: "design", parent: null }];
-  t.w.triage = async () => ({ status: "ready", brief: "## Agent Brief\n\n**Summary:** Use Redis cache.\n\nDetails." });
-  assert.deepEqual(await buildTicket(p, entry, t.deps), outcome("set-aside"));
-  assert.deepEqual(t.w.calls, [
-    "save:SPEC-2:false", "state:SPEC-2:prog", `prepare:factory-triage:${SPEC_BRANCH}`, "triage:factory-triage",
-    "comment:SPEC-2", "removeLabel:lbl-design", "state:SPEC-2:todo", "comment:SPEC-2", "response", "save:SPEC-2:true",
-  ]);
-  assert.deepEqual(t.w.tickets[uuid(2)].labels, []);
-  assert.equal(t.w.tickets[uuid(2)].state.id, "todo");
-  assert.equal(t.w.tickets[uuid(2)].comments.at(-1)!.body, outcomeComment("question", "Use Redis cache."));
-});
-
 test("blocked or failed: comment, restored, set-aside", async () => {
   const b = building();
   b.w.implement = async () => ({ status: "blocked", question: "Which API?" });
@@ -332,8 +318,9 @@ test("sandbox: triage, implement and review in one build job install once, on th
       // Review shares implement's model, so it is told apart by its prompt.
       const station = prompt.startsWith("Review the change") ? runReview : model === TRIAGE_MODEL ? runTriage : runImplement;
       const r = await (station as typeof runImplement)({ branch: sb.branch, prompt, signal });
-      return { stdout: `<result>${JSON.stringify(r)}</result>` };
+      return { stdout: `<result>${JSON.stringify(r)}</result>`, sessionId: null };
     },
+    resume: async () => { throw new Error("not resumed"); },
     exec: async (c) => {
       const to = /checkout -q '(.*)' --/.exec(c)?.[1];
       if (to) { sb.checkouts.push(to); sb.branch = to; }

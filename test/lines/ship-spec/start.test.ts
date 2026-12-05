@@ -145,7 +145,7 @@ test("a continuation carries ids only", () => {
 
 test("fresh run ignores old set-aside; a continuation honors it", async () => {
   const fresh = specWorld();
-  fresh.w.tickets[uuid(2)].comments.push({ author: "f", authorId: ME, authorUrl: null, body: outcomeComment("question", "Which?"), createdAt: "2026-11-30T00:00:00.000Z" });
+  fresh.w.tickets[uuid(2)].comments.push({ id: "c1", author: "f", authorId: ME, authorUrl: null, body: outcomeComment("question", "Which?"), createdAt: "2026-11-30T00:00:00.000Z" });
   const r = await startSpecWave(payload, fresh.deps);
   assert.equal(r.mode, "wave");
   assert.deepEqual(r.mode === "wave" && r.wave.map((e) => e.identifier), ["SPEC-2", "SPEC-4"]);
@@ -232,7 +232,7 @@ test("all merged and PR open: response with the PR link, no sync, push, agent or
 test("nothing ready: stuck elicitation lists busy and waiting tickets, spec restored", async () => {
   const t = specWorld();
   running(t);
-  t.w.tickets[uuid(2)].comments.push({ author: "f", authorId: ME, authorUrl: null, body: outcomeComment("question", "Which color?"), createdAt: "2026-12-01T10:00:00.000Z" });
+  t.w.tickets[uuid(2)].comments.push({ id: "c1", author: "f", authorId: ME, authorUrl: null, body: outcomeComment("question", "Which color?"), createdAt: "2026-12-01T10:00:00.000Z" });
   t.w.tickets[uuid(4)].state = IN_PROGRESS; // delegated alone earlier
   assert.deepEqual(await startSpecWave(cont([uuid(2)]), t.deps), { mode: "ended", result: "stuck" });
   assert.deepEqual(t.w.calls, [

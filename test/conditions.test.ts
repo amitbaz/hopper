@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MISSING } from "../src/voice.ts";
-import { checkConditions, designLabelId, hasDesignLabel, sameRepo, type Checkable, type Label } from "../src/conditions.ts";
+import { checkConditions, sameRepo, type Checkable, type Label } from "../src/conditions.ts";
 import type { State } from "../src/linear.ts";
 
 const TODO: State = { id: "todo", name: "Todo", type: "unstarted", position: 1 };
@@ -30,13 +30,6 @@ for (const stateType of ["completed", "canceled"])
     const c = checkConditions({ ...ready, ...inType(stateType) }, "app");
     assert.ok(!c.ok && c.missing.includes(MISSING.state));
   });
-test("hasDesignLabel and designLabelId", () => {
-  assert.equal(hasDesignLabel([{ id: "l1", name: "design", parent: null }]), true);
-  assert.equal(hasDesignLabel([{ name: "repo:acme/app", parent: null }]), false);
-  assert.equal(designLabelId([{ id: "l1", name: "design", parent: null }]), "l1");
-  assert.equal(designLabelId([{ name: "design", parent: null }]), null);
-  assert.equal(designLabelId([]), null);
-});
 test("each unmet condition is named", () => {
   const c = checkConditions({ ...ready, delegateId: null, state: IN_PROGRESS, labels: [] }, "app");
   assert.equal(c.ok, false);

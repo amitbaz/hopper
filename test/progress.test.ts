@@ -213,3 +213,90 @@ test("a live line or check-in that never answers holds up nothing the run awaits
   assert.equal(w.plans.length, 1);
   assert.deepEqual(w.activities, [{ type: "response", body: "Done." }]);
 });
+
+const todos = (...t: { content: string; status: string; activeForm?: string }[]) =>
+  assistant(use("TodoWrite", { todos: t.map((x) => ({ activeForm: x.content, ...x })) }));
+const TODOS = todos(
+  { content: "Add shout", status: "completed" },
+  { content: "Write tests", status: "in_progress", activeForm: "Writing tests" },
+);
+
+test("TodoWrite becomes the plan's steps, followed by the tail", async () => {
+  const { w, p, advance } = world();
+  p.followTodos();
+  await p.tail([{ content: "You decide: x", status: "inProgress" }]);
+  p.live(TODOS);
+  await advance(1_000);
+  assert.deepEqual(w.plans.at(-1), [
+    { content: "Add shout", status: "completed" },
+    { content: "Write tests", status: "inProgress" },
+    { content: "You decide: x", status: "inProgress" },
+  ]);
+  assert.deepEqual(w.actions, []);
+});
+
+test("the headline follows the in-progress to-do once the agent has edited a file", async () => {
+  const { w, p, advance } = world();
+  p.followTodos();
+  // Reading, triaging or discussing: the to-dos fill the plan but never say "Building".
+  p.live(TODOS);
+  p.live(assistant(use("Read", { file_path: "a" })));
+  await advance(1_000);
+  assert.deepEqual(w.summaries, []);
+  // The first edit shows the to-do in progress; a repeat is not resent.
+  p.live(assistant(use("Edit", { file_path: "a" })));
+  p.live(TODOS);
+  p.live(todos({ content: "Run checks", status: "in_progress", activeForm: "Running checks" }));
+  await advance(1_000);
+  assert.deepEqual(w.summaries, ["Building: writing tests", "Building: running checks"]);
+});
+
+test("a step longer than 120 characters is cut and a secret in it is redacted; backticks are removed", async () => {
+  const { w, p, advance } = world();
+  p.followTodos();
+  p.live(todos(
+    { content: `${"a".repeat(130)} ${CLAUDE_TOKEN}`, status: "pending" },
+    { content: `x ${CLAUDE_TOKEN}`, status: "pending" },
+    { content: "Add `shout()` to `src/greet.ts`", status: "pending" },
+  ));
+  await advance(1_000);
+  const plan = w.plans.at(-1)!;
+  assert.equal(plan[0].content.length, 120);
+  assert.ok(plan[0].content.endsWith("…"));
+  assert.ok(!JSON.stringify(plan).includes("CLAUDETOKEN"));
+  assert.equal(plan[2].content, "Add shout() to src/greet.ts");
+});
+
+test("no TodoWrite: plan holds only the tail", async () => {
+  const { w, p } = world();
+  p.followTodos();
+  await p.tail([{ content: "Review: `x`", status: "pending" }]);
+  assert.deepEqual(w.plans, [[{ content: "Review: x", status: "pending" }]]);
+});
+
+test("headline is capped at 80 characters and not resent when unchanged", async () => {
+  const { w, p } = world();
+  await p.headline("x".repeat(100));
+  await p.headline("x".repeat(100));
+  await p.headline("Stopped `now`");
+  assert.deepEqual(w.summaries, [`${"x".repeat(79)}…`, "Stopped now"]);
+});
+
+test("onFirstWrite fires once for the first Edit and never for Read", () => {
+  const { p } = world();
+  let n = 0;
+  p.onFirstWrite(() => n++);
+  p.live(assistant(use("Read", { file_path: "a" })));
+  assert.equal(n, 0);
+  p.live(assistant(use("Edit", { file_path: "a" })));
+  p.live(assistant(use("Write", { file_path: "b" })));
+  assert.equal(n, 1);
+});
+
+test("without followTodos, TodoWrite changes nothing", async () => {
+  const { w, p, advance } = world();
+  p.live(TODOS);
+  await advance(1_000);
+  assert.deepEqual(w.plans, []);
+  assert.deepEqual(w.summaries, []);
+});

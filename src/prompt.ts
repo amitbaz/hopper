@@ -20,7 +20,10 @@ export function setupCommand(rootFiles: string[]): string {
 // Read here and passed inline. Never use sandcastle's promptFile: it runs !`commands` found
 // in the prompt, and ticket text is untrusted.
 const read = (name: string) => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), "utf8");
-const templates = { implement: read("implement"), triage: read("triage"), plan: read("plan"), merge: read("merge"), review: read("review"), pr: read("pr") };
+const templates = {
+  implement: read("implement"), triage: read("triage"), plan: read("plan"), merge: read("merge"), review: read("review"), pr: read("pr"),
+  work: read("work"), reply: read("reply"), fix: read("fix"),
+};
 const PERSONA = read("persona");
 
 // One pass with a function, so placeholders or $-patterns inside ticket text stay literal.
@@ -35,6 +38,7 @@ export type Range = { base: string; head: string };
 
 // What a spec's ticket gets beyond the ticket itself.
 export type PromptExtra = {
+  brief?: string; // the brief to work from, in place of the newest brief comment
   spec?: { identifier: string; title: string; description: string }; notes?: string; mergeFirst?: string;
   review?: { range: Range; claims: { summary: string; checks: Check[] }; earlier: Finding[] };
   findings?: Finding[]; // what a reviewer found, for a fix round
@@ -60,21 +64,27 @@ function reviewValues(r: NonNullable<PromptExtra["review"]>): Record<string, str
   };
 }
 
+// The ticket's comments and the session's earlier messages, oldest first.
+function thread(ticket: Ticket, messages: { from: "person" | "agent"; body: string }[]) {
+  return {
+    COMMENTS: ticket.comments.length
+      ? ticket.comments.map((c) => `--- ${c.author}${c.authorUrl ? ` (${c.authorUrl})` : ""}, ${c.createdAt}\n${c.body}`).join("\n\n")
+      : "No comments.",
+    EARLIER_MESSAGES: messages.length
+      ? messages.map((m) => `--- ${m.from === "person" ? "Person" : "Agent"}\n${m.body}`).join("\n\n")
+      : "No earlier messages.",
+  };
+}
+
 // Ticket text goes in verbatim, never escaped or altered.
 export function buildPrompt(
   kind: "implement" | "triage" | "review", ticket: Ticket, messages: { from: "person" | "agent"; body: string }[], appUserId: string,
   extra: PromptExtra = {},
 ): string {
-  const comments = ticket.comments.length
-    ? ticket.comments.map((c) => `--- ${c.author}${c.authorUrl ? ` (${c.authorUrl})` : ""}, ${c.createdAt}\n${c.body}`).join("\n\n")
-    : "No comments.";
-  const earlier = messages.length
-    ? messages.map((m) => `--- ${m.from === "person" ? "Person" : "Agent"}\n${m.body}`).join("\n\n")
-    : "No earlier messages.";
   const brief = kind === "triage" ? latestProposalOrBrief(ticket.comments, appUserId) : latestBrief(ticket.comments, appUserId);
   const values: Record<string, string> = {
     IDENTIFIER: ticket.identifier, URL: ticket.url, TITLE: ticket.title, DESCRIPTION: ticket.description,
-    BRIEF: brief ? `--- ${brief.createdAt}\n${brief.body}` : "No agent brief.", COMMENTS: comments, EARLIER_MESSAGES: earlier,
+    BRIEF: extra.brief ?? (brief ? `--- ${brief.createdAt}\n${brief.body}` : "No agent brief."), ...thread(ticket, messages),
     SPEC: extra.spec ? describe(extra.spec) : "No spec.",
     WAVE_NOTES: extra.notes ?? "No wave notes.",
     MERGE_FIRST: extra.mergeFirst ? `Merge this branch first: ${extra.mergeFirst}` : "Nothing.", PERSONA,
@@ -86,6 +96,25 @@ export function buildPrompt(
   }
   return fill(templates[kind], values);
 }
+
+// The working session's prompt. Without a ledger, an old brief or proposal from an in-flight ticket stands in for it.
+export function buildWorkPrompt(
+  ticket: Ticket, messages: { from: "person" | "agent"; body: string }[], me: string,
+  o: { inTriage: boolean; ledger: string | null; request: string | null },
+): string {
+  const old = o.ledger === null ? latestProposalOrBrief(ticket.comments, me) : null;
+  return fill(templates.work, {
+    IDENTIFIER: ticket.identifier, URL: ticket.url, TITLE: ticket.title, DESCRIPTION: ticket.description, ...thread(ticket, messages),
+    REQUEST: o.request ?? "No request in words.", TICKET_STATE: o.inTriage ? "Triage" : "Not in Triage",
+    LEDGER: o.ledger ?? (old ? `--- ${old.createdAt}\n${old.body}` : "No ledger yet."), PERSONA,
+  });
+}
+
+// A person's reply, sent into the working session where it stopped.
+export const buildReplyPrompt = (reply: string): string => fill(templates.reply, { REPLY: reply });
+
+// A review fix round, sent into the working session that wrote the code.
+export const buildFixPrompt = (findings: Finding[]): string => fill(templates.fix, { FINDINGS: findingList(findings) });
 
 // One ticket's part of the PR writer's prompt.
 export type PrWork = { identifier: string; title: string; description: string; brief: string | null; summary: string };

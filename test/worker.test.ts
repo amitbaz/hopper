@@ -30,7 +30,7 @@ const issue = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-type Activity = { type: string; body: string };
+type Activity = { type: string; body: string; ephemeral?: boolean };
 function setup(opts: {
   issue?: Record<string, unknown>; ticketThrows?: boolean; postThrows?: boolean; delegateThrows?: boolean;
   dispatch?: () => Promise<"sent" | "not-installed">;
@@ -44,9 +44,9 @@ function setup(opts: {
     gqlCalls++;
     if (query.includes("agentActivityCreate")) {
       if (opts.postThrows) throw new Error("post failed");
-      const input = (variables as { input: { agentSessionId: string; content: Activity } }).input;
+      const input = (variables as { input: { agentSessionId: string; content: Activity; ephemeral?: boolean } }).input;
       assert.equal(input.agentSessionId, "sess");
-      activities.push(input.content);
+      activities.push(input.ephemeral === undefined ? input.content : { ...input.content, ephemeral: input.ephemeral });
       return { agentActivityCreate: { success: true } } as T;
     }
     if (query.includes("issueUpdate")) {
@@ -170,7 +170,7 @@ test("all met: one dispatch with exactly four keys, then a thought", async () =>
   assert.equal(s.dispatches[0].repo, "acme/app");
   assert.deepEqual(Object.keys(s.dispatches[0].payload).sort(), ["issueId", "issueIdentifier", "requestedAt", "sessionId"]);
   assert.deepEqual(s.dispatches[0].payload, { issueId: "iss", issueIdentifier: "ENG-1", sessionId: "sess", requestedAt: CREATED_AT });
-  assert.deepEqual(s.activities, [{ type: "thought", body: dispatched("acme/app") }]);
+  assert.deepEqual(s.activities, [{ type: "thought", body: dispatched("acme/app"), ephemeral: true }]);
 });
 
 test("not-installed names the repo in an elicitation", async () => {
@@ -272,7 +272,7 @@ test("a mention on an undelegated ticket delegates it to the app, then dispatche
   assert.equal(res.status, 200);
   assert.deepEqual(s.delegated, [{ id: "iss", delegateId: "app" }]);
   assert.deepEqual(s.order, ["delegate", "dispatch"]);
-  assert.deepEqual(s.activities, [{ type: "thought", body: dispatched("acme/app") }]);
+  assert.deepEqual(s.activities, [{ type: "thought", body: dispatched("acme/app"), ephemeral: true }]);
 });
 
 test("a mention on an undelegated ticket without a repo label delegates it and lists only the other conditions", async () => {

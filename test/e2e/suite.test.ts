@@ -14,7 +14,7 @@ function scenario(o: { end?: "pass" | "throw" | "hang"; log?: string; seen?: (pi
     name: "fake",
     reached: p,
     async run(ctx) {
-      const issue = await ctx.linear.createIssue({ teamId: ctx.ids.teamId, title: TITLE, description: "body", labelIds: [ctx.ids.markerLabelId] });
+      const issue = await ctx.linear.createIssue({ teamId: ctx.ids.teamId, stateId: ctx.ids.stateId, title: TITLE, description: "body", labelIds: [ctx.ids.markerLabelId] });
       ctx.trackCleanup(() => ctx.linear.deleteIssue(issue.id));
       ctx.ticketText(TITLE);
       ctx.trackCleanup(async () => {

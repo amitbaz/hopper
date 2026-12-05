@@ -4,7 +4,7 @@ import { codeBlock } from "./diagnostics.ts";
 import type { DispatchPayload } from "./github-app.ts";
 import {
   addEyes, appUserId, clearDelegate, getChildren, getComment, getTicket,
-  leftStartedAfter, postComment, removeLabel, setState, type Gql,
+  leftStartedAfter, postComment, removeLabel, setState, updateComment, type Gql,
 } from "./linear.ts";
 import { startSpecWave, type ShipSpecDeps, type SpecWaveResult } from "./lines/ship-spec/start.ts";
 import { shipTicket, type ShipTicketDeps, type ShipTicketResult } from "./lines/ship-ticket.ts";
@@ -64,6 +64,7 @@ export const bindLinear = (gql: Gql) => ({
   clearDelegate: (issueId: string) => clearDelegate(gql, issueId),
   addEyes: (issueId: string) => addEyes(gql, issueId),
   postComment: (issueId: string, body: string) => postComment(gql, issueId, body),
+  updateComment: (id: string, body: string) => updateComment(gql, id, body),
   removeLabel: (issueId: string, labelId: string) => removeLabel(gql, issueId, labelId),
   addLink: (sessionId: string, label: string, url: string) => addLink(gql, sessionId, label, url),
   postActivity: (sessionId: string, a: Parameters<typeof postActivity>[2]) => postActivity(gql, sessionId, a),

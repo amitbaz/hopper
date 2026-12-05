@@ -261,6 +261,37 @@ Implement is followed by a read-only review station and up to two fix rounds (th
 | The spec PR writer runs in the `start` job (every ticket already merged) and in the `merge` job, inside their step timeouts | **untested on real services** |
 | The raised workflow timeouts (`start` and `build` steps 340 minutes, jobs 355; `merge` step 110, job 130) are accepted by GitHub-hosted runners, and a Run near its 330-minute budget still opens its PR | **untested on real services** |
 
+## Session board live check
+
+Run by the Owner on 2026-12-05 against BAZ-183, with a throwaway script that used the app's own token. It set a session summary and an 8-entry plan, posted two ephemeral actions, posted an elicitation with one `select` option, and created then edited a comment.
+
+| Check | Result |
+|---|---|
+| (a) Plan entries hold a ~110-character sentence | **pass**: long entries wrap to two lines. Markdown is not rendered: backticks show literally, so plan steps are written without them. A completed entry shows a check mark and grey text |
+| (b) Where the summary shows | **pass**: it is the session panel's title. It stayed after a later `response` |
+| (c) Where the `select` option shows, and what a click sends | **pass**: a chip in the session's reply box. The thread shows the elicitation as "Needs input", and Linear appends "Please reply with an option:" and the option list to its comment. A click sends a `prompt` whose body is the option (label and value were both `Take all my picks`) |
+| (d) A comment edit notifies | **pass**: neither creating nor editing the app's comment put anything in the Owner's inbox, and the comment shows "(edited)". The ledger is edited in place |
+| (e) `signalMetadata: { options: [{ label, value }] }` with `signal: "select"` is accepted | **pass** |
+| Opening a session with `agentSessionCreateOnIssue` also wakes the Foreman | **known**: the worker answered the new session like any other (here: "Add a repo label") |
+
+## One working session per ticket
+
+A ticket runs one Claude session (`src/stations/work.ts`) that asks, builds and takes fixes and replies by resuming. Unit tests cover it with injected dependencies (`CLAUDE.md`, Commands). Each row below stays `not tested` until a run is recorded. The `single-ticket` and `decide` e2e scenarios passed on 2026-12-05. What the Session board does in Linear is under "Session board live check".
+
+| Check | Result |
+|---|---|
+| A session resumes after the reviewer's station reset (`git reset --hard`, `git clean -fd`, agent config cleared) and finds its transcript | **pass**: BAZ-188, [run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47549152871): the reviewer flagged a finding and the fix round resumed the session |
+| A resumed session works inside `bwrap()` after a run with `captureSessions: false`: the transcript survives in the sandbox's `~/.claude/projects` | **pass**: the same run, and the `decide` e2e scenario ([run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47550313419)) |
+| A reply within the linger reaches the same session: "Got your reply" is posted and the build carries on | **pass**: `decide` e2e scenario, BAZ-191, [run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47550313419): "Take all my picks" taken 2 s after it was sent, PR 30 opened |
+| A reply after the linger starts a new job that builds from the ticket, the *Decisions* comment and the thread, and does not ask a decided question again | **not tested** |
+| The run a reply queued behind a lingering job logs `skipped: the reply was already answered` | **pass**: [run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47550416927). Once, on 2026-12-05, a reply sent during the linger queued no run at all; the cause is unknown and two later runs queued it |
+| A stopped resumed session ends: each sandcastle exec is its own PID namespace, so the resume command runs a watcher that `pkill`s the session when a stop file in the shared `/tmp` appears | **not tested** on a real runner: whether the watcher and `pkill` stop it |
+| `timeout` and `pkill` exist in the sandbox image | **not tested** |
+| Discuss mode on a real ticket: an answer in the thread, no commits, and the ticket's state untouched | **not tested** |
+| A job clears the last job's checklist | **fixed**: Linear rejects an empty `plan` (it takes 1 to 100 entries), so the first e2e runs logged "updating the checklist failed"; an empty checklist is now sent as `null` |
+| A delegated ticket in a team that sends new tickets to Triage | **known, by design**: with no words from the person it is only triaged. The e2e suite creates its tickets in Backlog for that reason |
+| A mention's words reach REQUEST: "@Hopper triage this" starts a `created` session whose `agentSession.comment` is the mention, and the job reads it as the request | **not tested** |
+
 ## Branch names in the checkout log
 
 On 2026-12-05 the `sandcastle-dummy` runs for BAZ-177 to BAZ-182 showed that every job's checkout of the target printed each branch it fetched (`fetch-depth: 0`), and a branch name holds its ticket's title. The spec's merge job log named `hopper/baz-177-add-shoutname`, among others. The jobs now check out one commit, and the setup action fetches every branch, the history and the tags with `git fetch --quiet`, its output discarded, the token in env.

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PR_RESERVE_MS, STEP_BUDGET_MS, buildAndReview, type LoopDeps } from "../../src/lines/review-loop.ts";
+import { PR_RESERVE_MS, STEP_BUDGET_MS, buildAndReview, reviewAndFix, type LoopDeps } from "../../src/lines/review-loop.ts";
 import { FIX_TIMEOUT_MS } from "../../src/stations/implement.ts";
 import { MAX_REVIEWS, REVIEW_TIMEOUT_MS, type Finding, type ReviewResult } from "../../src/stations/review.ts";
 import type { Ticket } from "../../src/linear.ts";
@@ -295,4 +295,33 @@ test("no finding text reaches the logs", async () => {
     await w.run();
     for (const step of w.logs) assert.ok(LOG_STEPS.has(step), step);
   }
+});
+
+test("reviewAndFix calls o.fix with the blocking findings and FIX_TIMEOUT_MS, then re-reviews the fix's commits", async () => {
+  const work = {
+    choice: { branch: "amy/eng-1" }, result: BUILT, newCommits: 1, toDeliver: 1, error: false, stopped: false,
+  } as unknown as Parameters<typeof reviewAndFix>[4];
+  let tip = 1;
+  const prompts: string[] = [], fixes: { findings: Finding[]; limitMs: number }[] = [];
+  const reviews: ReviewResult[] = [{ findings: [F1, N1] }, { findings: [] }];
+  const kit: Kit = {
+    me: "app", messages: [], log: () => {},
+    watch: async (branch, prompt, _limit, agent) => agent({ branch, prompt, signal: new AbortController().signal }),
+  };
+  const deps: Omit<LoopDeps, "runImplement"> = {
+    git: {
+      lookBranch: () => ({ exists: false, pr: null }), exists: () => false, prepareBranch: async () => "start",
+      merge: async () => true, track: async () => {}, head: async () => sha(tip), countCommits: async () => tip,
+      mergeBase: async () => BASE, resetBranch: async () => {},
+    },
+    runReview: async ({ prompt }) => { prompts.push(prompt); return reviews.shift()!; },
+  };
+  const built = await reviewAndFix(ticket, kit, deps, async () => false, work, {
+    deadline: STEP_BUDGET_MS, now: () => 0,
+    fix: async (findings, limitMs) => { fixes.push({ findings, limitMs }); tip++; return FIXED; },
+  });
+  assert.deepEqual(fixes, [{ findings: [F1], limitMs: FIX_TIMEOUT_MS }]);
+  assert.ok(prompts[1]!.includes(`git diff ${sha(1)}...${sha(2)}`));
+  assert.deepEqual(built.review, { status: "approved", rounds: 2, open: [], notes: [N1] });
+  assert.equal(built.work.result, FIXED);
 });

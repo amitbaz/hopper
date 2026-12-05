@@ -3,7 +3,6 @@
 // and milestones; its checklist and its outcome come from the merge job. The review and checks travel to the spec's PR
 // in the ticket's built comment.
 import { z } from "zod";
-import { hasDesignLabel } from "../../conditions.ts";
 import { leaveInProgress, sessionStopped, workflowNote, type Kit, type Payload, type RunState } from "../../foreman.ts";
 import { pickStates } from "../../linear.ts";
 import { chooseBranch, decideOutcome, type Outcome } from "../../outcome.ts";
@@ -95,7 +94,7 @@ export async function buildTicket(
     if (inProgress) await linear.setState(ticket.id, inProgress.id);
     const base = chooseBranch(spec.branchName, git.lookBranch).branch;
     let toImplement = ticket;
-    if (!(isTriagedReady(ticket.comments, me) && !hasDesignLabel(ticket.labels))) {
+    if (!isTriagedReady(ticket.comments, me)) {
       const t = await triage(ticket, kit, deps, { base, extra: await loadExtra() });
       if ("kind" in t) triageEnd = t;
       else {

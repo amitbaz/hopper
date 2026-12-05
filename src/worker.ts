@@ -71,7 +71,7 @@ async function decide(
     });
     if (result === "not-installed")
       return { say: { type: "elicitation", body: appNotInstalled(check.repo) }, dispatched: false };
-    return { say: { type: "thought", body: askedToStart(check.repo) }, dispatched: true };
+    return { say: { type: "thought", body: askedToStart(check.repo), ephemeral: true }, dispatched: true };
   } catch (err) {
     logError(step, err);
     return { say: TRY_AGAIN, dispatched: false };

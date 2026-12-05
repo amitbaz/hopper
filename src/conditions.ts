@@ -5,9 +5,6 @@ export type Label = { id?: string; name: string; parent: string | null };
 export type Checkable = Pick<Ticket, "delegateId" | "state" | "teamStates" | "labels" | "parent" | "blockers">;
 export type Check = { ok: true; repo: string } | { ok: false; missing: string[] };
 
-export const DESIGN_LABEL = "design";
-export const hasDesignLabel = (labels: Label[]): boolean => labels.some((l) => l.name === DESIGN_LABEL);
-export const designLabelId = (labels: Label[]): string | null => labels.find((l) => l.name === DESIGN_LABEL)?.id ?? null;
 
 const REPO = /^repo:([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/;
 

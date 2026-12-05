@@ -27,7 +27,7 @@ const makeChild = (t: Ticket, sortOrder: number): Child => ({
 
 test("plan station: prepares throwaway branch from specBranch, filters held-back tickets, and keeps at least one", async () => {
   const spec = makeTicket(1);
-  const t2 = makeTicket(2, [{ author: "f", authorId: "me", authorUrl: null, body: `${TRIAGE_HEADER}\n\n## Agent Brief\nReady.`, createdAt: "2026-12-01T00:00:00Z" }]);
+  const t2 = makeTicket(2, [{ id: "c1", author: "f", authorId: "me", authorUrl: null, body: `${TRIAGE_HEADER}\n\n## Agent Brief\nReady.`, createdAt: "2026-12-01T00:00:00Z" }]);
   const t3 = makeTicket(3);
   const children = [makeChild(t2, 0), makeChild(t3, 1)];
 

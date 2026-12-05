@@ -23,7 +23,7 @@ function merging(built: number[]) {
   t.w.remote.add(SPEC_BRANCH);
   for (const n of built) {
     t.w.tickets[uuid(n)].state = IN_PROGRESS;
-    t.w.tickets[uuid(n)].comments.push({ author: "f", authorId: ME, authorUrl: null, body: outcomeComment("built", `Did ${n}.`), createdAt: "2026-12-01T09:00:00.000Z" });
+    t.w.tickets[uuid(n)].comments.push({ id: "c1", author: "f", authorId: ME, authorUrl: null, body: outcomeComment("built", `Did ${n}.`), createdAt: "2026-12-01T09:00:00.000Z" });
     t.w.remote.add(br(n));
   }
   return t;

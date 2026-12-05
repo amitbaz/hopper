@@ -6,7 +6,7 @@ test("mergeMessage: subject and the Factory-Ticket trailer", () =>
   assert.equal(mergeMessage({ id: "u-1", identifier: "ENG-2", title: "Add it" }), "Merge ENG-2: Add it\n\nFactory-Ticket: u-1"));
 
 const c = (authorId: string, body: string, minute: number) =>
-  ({ author: "x", authorId, authorUrl: null, body, createdAt: `2026-12-01T10:0${minute}:00.000Z` });
+  ({ id: "c1", author: "x", authorId, authorUrl: null, body, createdAt: `2026-12-01T10:0${minute}:00.000Z` });
 
 test("latestOutcome: the newest app comment of a known kind", () => {
   const comments = [

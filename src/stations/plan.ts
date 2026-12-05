@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { hasDesignLabel } from "../conditions.ts";
 import type { AgentInput, GitDeps, Kit } from "../foreman.ts";
 import type { Child, Ticket } from "../linear.ts";
 import { buildPlanPrompt } from "../prompt.ts";
@@ -29,7 +28,7 @@ export async function plan(
     PLAN_BRANCH,
     buildPlanPrompt(spec, tickets.map((ticket) => ({
       ticket,
-      triaged: isTriagedReady(ticket.comments, kit.me) && !hasDesignLabel(ticket.labels),
+      triaged: isTriagedReady(ticket.comments, kit.me),
     })), kit.me),
     PLAN_TIMEOUT_MS,
     deps.runPlan,

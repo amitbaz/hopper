@@ -1,7 +1,8 @@
 // Linear as a person: the suite creates, delegates and deletes tickets with a person's API key or
 // OAuth token, never the App's credentials. Ticket reads reuse the factory's own query.
-import { getTicket, mutate, setDelegate, type Gql } from "../linear.ts";
-import type { E2eLinear } from "./clients.ts";
+import { getTicket, mutate, pickStates, setDelegate, type Gql, type State } from "../linear.ts";
+import { THREAD_ROOT } from "../agent-session.ts";
+import type { E2eLinear, SessionView } from "./clients.ts";
 
 const GRAPHQL_URL = "https://api.linear.app/graphql";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -51,14 +52,26 @@ export function createE2eLinear(gql: Gql): E2eLinear {
     return found[0].id;
   }
 
+  async function threadRoot(issueId: string): Promise<{ id: string; sessionId: string | null } | null> {
+    const { issue } = await gql<{ issue: { comments: { nodes: { id: string; body: string; parent: { id: string } | null; agentSession: { id: string } | null }[] } } }>(
+      `query($id: String!) { issue(id: $id) { comments(first: 100) { nodes { id body parent { id } agentSession { id } } } } }`, { id: issueId });
+    const root = issue.comments.nodes.find((c) => !c.parent && c.body.startsWith(THREAD_ROOT));
+    return root ? { id: root.id, sessionId: root.agentSession?.id ?? null } : null;
+  }
+
   return {
     async resolve(c) {
-      const { teams } = await gql<{ teams: { nodes: { id: string }[] } }>(
-        `query($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id } } }`, { key: c.linearTeam });
-      const teamId = teams.nodes[0]?.id;
-      if (!teamId) throw new Error(`Linear team ${c.linearTeam} was not found`);
+      const { teams } = await gql<{ teams: { nodes: { id: string; states: { nodes: State[] } }[] } }>(
+        `query($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id states { nodes { id name type position } } } } }`,
+        { key: c.linearTeam });
+      const team = teams.nodes[0];
+      if (!team) throw new Error(`Linear team ${c.linearTeam} was not found`);
+      const teamId = team.id;
+      const stateId = pickStates(team.states.nodes).triaged?.id;
+      if (!stateId) throw new Error(`Linear team ${c.linearTeam} has no Backlog or Todo state`);
       return {
         teamId,
+        stateId,
         markerLabelId: await label(teamId, c.markerLabel, c.linearTeam),
         repoLabelId: await label(teamId, c.repoLabel, c.linearTeam),
         foremanId: await user(c.foreman),
@@ -73,6 +86,36 @@ export function createE2eLinear(gql: Gql): E2eLinear {
     },
     delegate: (issueId, userId) => setDelegate(gql, issueId, userId),
     ticket: (issueId) => getTicket(gql, issueId),
+    async session(issueId): Promise<SessionView | null> {
+      const root = await threadRoot(issueId);
+      if (!root) return null;
+      const { comment } = await gql<{ comment: { children: { nodes: { body: string; createdAt: string; user: { id: string } | null }[] } } }>(
+        `query($id: String!) { comment(id: $id) { children(first: 100) { nodes { body createdAt user { id } } } } }`, { id: root.id });
+      const replies = [...comment.children.nodes]
+        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+        .map((c) => ({ authorId: c.user?.id ?? null, body: c.body }));
+      if (!root.sessionId) return { replies, activities: [] };
+      const { agentSession } = await gql<{ agentSession: { activities: { nodes: { createdAt: string; content: { __typename: string; body?: string } }[] } } }>(
+        `query($id: String!) { agentSession(id: $id) { activities(first: 100) { nodes { createdAt
+          content { __typename
+            ... on AgentActivityPromptContent { body }
+            ... on AgentActivityThoughtContent { body }
+            ... on AgentActivityResponseContent { body }
+            ... on AgentActivityElicitationContent { body }
+            ... on AgentActivityErrorContent { body }
+          } } } } }`, { id: root.sessionId });
+      const activities = [...agentSession.activities.nodes]
+        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+        .map((n) => ({ type: n.content.__typename.replace(/^AgentActivity(.)(.*)Content$/, (_m, a: string, b: string) => a.toLowerCase() + b), body: n.content.body ?? "" }));
+      return { replies, activities };
+    },
+    async replyInSession(issueId, body) {
+      const root = await threadRoot(issueId);
+      if (!root) throw new Error("the ticket has no agent session thread to reply in");
+      await mutate(gql, "commentCreate",
+        `mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success } }`,
+        { input: { issueId, parentId: root.id, body } });
+    },
     deleteIssue: (id) => mutate(gql, "issueDelete", `mutation($id: String!) { issueDelete(id: $id) { success } }`, { id }),
   };
 }

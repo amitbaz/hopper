@@ -25,7 +25,8 @@ test("redactor: every known value goes, longest first; short values stay", () =>
 // The fake agent prints every secret into the session's evidence and into a tool name.
 const station = { name: "triage", model: "m", schema: z.object({ n: z.number() }), timeoutMs: 60_000 };
 const leaky = (stdout: string): Box => ({
-  run: async () => ({ stdout }),
+  run: async () => ({ stdout, sessionId: null }),
+  resume: async () => { throw new Error("not resumed"); },
   exec: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
   close: async () => ({}),
 });

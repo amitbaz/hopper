@@ -1,5 +1,6 @@
 import { secrets } from "./secrets.ts"; // first
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { appendFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeCode, createSandbox, type Sandbox } from "@ai-hero/sandcastle";
@@ -11,13 +12,15 @@ import { bindLinear, payloadSchema, startOrder, type ForemanDeps } from "./forem
 import { botIdentity, createGh, createGit, createPr } from "./git.ts";
 import { createGitHubApp } from "./github-app.ts";
 import { createLinear } from "./linear.ts";
+import { lingerMinutes } from "./lines/linger.ts";
 import { buildTicket } from "./lines/ship-spec/build.ts";
 import { mergeWave, readOutcomes } from "./lines/ship-spec/merge.ts";
 import { muted, quietOnShutdown } from "./mute.ts";
 import { createProgress } from "./progress.ts";
-import { setupCommand } from "./prompt.ts";
+import { setupCommand, sh } from "./prompt.ts";
 import { describeError, SafeError } from "./safe-error.ts";
 import { createJobSandbox, stationsIn, withSandbox, type Box } from "./sandbox.ts";
+import { assistantText, sessionIdOf } from "./stream.ts";
 
 // Step names and error classes only: this log is public on public repositories.
 const log = (step: string, err?: unknown) =>
@@ -118,18 +121,53 @@ async function main() {
     return {
       // Inline prompts only: sandcastle runs !`commands` in a promptFile, and ticket text is untrusted.
       run: async ({ model, prompt, idleTimeoutSeconds, signal }) => {
+        let sessionId: string | null = null;
         try {
-          return await muted(() => sandbox.run({
+          const { stdout } = await muted(() => sandbox.run({
             // Capture follows symlinks out of the sandbox, so a hostile agent could read host files.
             agent: claudeCode(model, { captureSessions: false }),
             prompt,
             logging: {
               type: "file", path: join(env.RUNNER_TEMP, "agent.log"),
-              onAgentStreamEvent: (e) => { if (e.type === "raw") progress.live(e.line); },
+              onAgentStreamEvent: (e) => {
+                if (e.type !== "raw") return;
+                progress.live(e.line);
+                sessionId = sessionIdOf(e.line) ?? sessionId;
+              },
             },
             idleTimeoutSeconds,
             signal,
           }));
+          return { stdout, sessionId };
+        } finally {
+          await diagnostics.settle(); // outside muted(), so a failed post is logged
+        }
+      },
+      // Sandcastle resumes only a session it captured to the host, which captureSessions: false rules out, so the
+      // flags are copied from its own claude command. The prompt goes on stdin; the token is in the sandbox's env,
+      // as for run(). Each exec is its own PID namespace, so a stop file, not a second exec's pkill, ends it.
+      resume: async ({ model, sessionId, prompt, idleTimeoutSeconds, signal }) => {
+        signal.throwIfAborted();
+        // Its own name per call: a stale file, or one touched before the command starts, cannot end another resume.
+        const stop = sh(`/tmp/hopper-stop-${randomUUID()}`);
+        const claude = `timeout ${idleTimeoutSeconds} claude --print --verbose --dangerously-skip-permissions --output-format stream-json`
+          + ` --model ${sh(model)} --resume ${sh(sessionId)}`;
+        // ponytail: kill by command line; a process-group kill if pkill proves unreliable
+        const watch = `(while [ ! -e ${stop} ]; do sleep 1; done; pkill -f -- ${sh(`--resume ${sessionId}`)}) &`;
+        const lines: string[] = [];
+        let id: string | null = null;
+        try {
+          const r = await muted(() => {
+            const onAbort = () => { void sandbox.exec(`touch ${stop}`).catch(() => {}); };
+            signal.addEventListener("abort", onAbort, { once: true });
+            return sandbox.exec(`${watch} ${claude}; s=$?; kill $! 2>/dev/null; rm -f ${stop}; exit $s`, {
+              stdin: prompt,
+              onLine: (line) => { lines.push(line); progress.live(line); id = sessionIdOf(line) ?? id; },
+            }).finally(() => signal.removeEventListener("abort", onAbort));
+          });
+          signal.throwIfAborted();
+          if (r.exitCode !== 0) throw new SafeError(`the resumed session exited with code ${r.exitCode}`);
+          return { stdout: assistantText(lines), sessionId: id };
         } finally {
           await diagnostics.settle(); // outside muted(), so a failed post is logged
         }
@@ -161,6 +199,9 @@ async function main() {
       return t;
     } : undefined,
     defaultBranch: env.DEFAULT_BRANCH,
+    redact,
+    lingerMs: lingerMinutes(process.env.FACTORY_LINGER_MINUTES) * 60_000,
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   };
 
   // Every role closes its sandbox, if a station made one, however the job ends.

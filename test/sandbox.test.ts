@@ -17,6 +17,7 @@ const schema = z.object({ n: z.number() });
 const station = (name: string): Station<{ n: number }> => ({ name, model: `model-${name}`, schema, timeoutMs: 60_000 });
 const signal = () => new AbortController().signal;
 const reply = (n: number) => `thinking...\n<result>{"n":${n}}</result>\n`;
+const ID = "0b5c4e2a-7d1f-4c3e-9a8b-1f2e3d4c5b6a";
 
 // A host repo with the triage and ticket branches, a worktree on the first branch and a home, as bwrap gives the sandbox.
 function repo() {
@@ -38,12 +39,17 @@ function repo() {
 function world(r = repo()) {
   const w = {
     creates: [] as string[], closes: 0, runs: [] as { model: string; prompt: string; idleTimeoutSeconds: number }[], execs: [] as string[],
+    resumes: [] as { model: string; sessionId: string; prompt: string; idleTimeoutSeconds: number }[],
     logs: [] as string[], errors: [] as unknown[], time: 0,
     agent: async (_n: number): Promise<string> => reply(_n),
     closeResult: {} as { preservedWorktreePath?: string }, closeThrows: false, createThrows: false,
   };
   const box: Box = {
-    run: async (o) => { w.runs.push({ model: o.model, prompt: o.prompt, idleTimeoutSeconds: o.idleTimeoutSeconds }); w.time += 2000; return { stdout: await w.agent(w.runs.length) }; },
+    run: async (o) => { w.runs.push({ model: o.model, prompt: o.prompt, idleTimeoutSeconds: o.idleTimeoutSeconds }); w.time += 2000; return { stdout: await w.agent(w.runs.length), sessionId: ID }; },
+    resume: async (o) => {
+      w.resumes.push({ model: o.model, sessionId: o.sessionId, prompt: o.prompt, idleTimeoutSeconds: o.idleTimeoutSeconds });
+      return { stdout: await w.agent(w.runs.length + w.resumes.length), sessionId: o.sessionId };
+    },
     exec: async (command) => {
       w.execs.push(command);
       try {
@@ -148,7 +154,8 @@ test("the switch fails with a SafeError, without the branch name, when the check
 const scripted = (answer: (command: string) => { stdout: string; exitCode: number }) => {
   const w = { creates: 0, closes: 0, runs: 0 };
   const box: Box = {
-    run: async () => { w.runs++; return { stdout: reply(w.runs) }; },
+    run: async () => { w.runs++; return { stdout: reply(w.runs), sessionId: null }; },
+    resume: async () => { throw new Error("not resumed"); },
     exec: async (c) => ({ ...answer(c), stderr: "" }),
     close: async () => { w.closes++; return {}; },
   };
@@ -191,7 +198,7 @@ test("a pre-aborted signal creates nothing; a failed create is not retried", asy
 
 test("a bad result fails the station with the fixed structured-output error", async () => {
   const { box } = scripted(readback({}));
-  box.run = async () => ({ stdout: "no tag here" });
+  box.run = async () => ({ stdout: "no tag here", sessionId: null });
   const s = createJobSandbox({ open: async () => box, now: () => 0, log: () => {} });
   await assert.rejects(s.run(station("triage"), { branch: "b", prompt: "p", signal: signal() }),
     { name: "StructuredOutputError", message: "Structured output tag <result> not found in agent output" });
@@ -233,7 +240,7 @@ test("stationsIn: plan and merge run in the job's sandbox with their own model, 
   const seen: { model: string; idleTimeoutSeconds: number }[] = [];
   box.run = async ({ model, idleTimeoutSeconds }) => {
     seen.push({ model, idleTimeoutSeconds });
-    return { stdout: model === PLAN_MODEL ? '<result>{"notes":"N","holdBack":[]}</result>' : '<result>{"unmergedReason":"","checks":[]}</result>' };
+    return { stdout: model === PLAN_MODEL ? '<result>{"notes":"N","holdBack":[]}</result>' : '<result>{"unmergedReason":"","checks":[]}</result>', sessionId: null };
   };
   const s = createJobSandbox({ open: async () => { w.creates++; return box; }, now: () => 0, log: () => {} });
   const { runPlan, runMerge } = stationsIn(s);
@@ -249,15 +256,63 @@ test("stationsIn: review and pr run in the job's sandbox with their own model, l
   const PR = { title: "T", why: "W", summary: "", decisions: "", mergeDanger: "D" };
   box.run = async ({ model, idleTimeoutSeconds }) => {
     seen.push({ model, idleTimeoutSeconds });
-    return { stdout: `<result>${JSON.stringify(model === PR_MODEL ? PR : { findings: [] })}</result>` };
+    return { stdout: `<result>${JSON.stringify(model === PR_MODEL ? PR : { findings: [] })}</result>`, sessionId: null };
   };
   const s = createJobSandbox({ open: async () => { w.creates++; return box; }, now: () => 0, log: () => {} });
   const { runReview, runPr } = stationsIn(s);
   assert.deepEqual(await runReview({ branch: "b", prompt: "p", signal: signal() }), { findings: [] });
   assert.deepEqual(await runPr({ branch: "b", prompt: "p", signal: signal() }), PR);
   // The review schema rejects a PR's text, so each station checks its own shape.
-  box.run = async () => ({ stdout: `<result>${JSON.stringify(PR)}</result>` });
+  box.run = async () => ({ stdout: `<result>${JSON.stringify(PR)}</result>`, sessionId: null });
   await assert.rejects(runReview({ branch: "b", prompt: "p", signal: signal() }));
   assert.deepEqual(seen, [{ model: REVIEW_MODEL, idleTimeoutSeconds: 30 * 60 }, { model: PR_MODEL, idleTimeoutSeconds: 15 * 60 }]);
   assert.equal(w.creates, 1);
+});
+
+test("session returns the box's session id", async () => {
+  const { w, session } = world();
+  assert.deepEqual(await session.session(station("implement"), { branch: TICKET, prompt: "p", signal: signal() }), { result: { n: 1 }, sessionId: ID });
+  assert.equal(w.runs.length, 1);
+  assert.deepEqual(w.resumes, []);
+});
+
+test("session with resume calls box.resume with the id and never box.run", async () => {
+  const { w, session } = world();
+  assert.deepEqual(await session.session(station("implement"), { branch: TICKET, prompt: "reply", signal: signal(), resume: ID }),
+    { result: { n: 1 }, sessionId: ID });
+  assert.deepEqual(w.runs, []);
+  assert.deepEqual(w.resumes, [{ model: "model-implement", sessionId: ID, prompt: "reply", idleTimeoutSeconds: 60 }]);
+  assert.ok(w.logs.includes("implement took 0.0s"));
+});
+
+test("session rejects a resume id that is not a UUID", async () => {
+  const { w, session } = world();
+  for (const bad of ["", "abc", `${ID}' ; id #`, `$(id)`, `${ID}\n`, ` ${ID}`])
+    await assert.rejects(session.session(station("implement"), { branch: TICKET, prompt: "p", signal: signal(), resume: bad }),
+      (e) => e instanceof SafeError && e.message === "Unsafe session id");
+  assert.deepEqual(w.creates, []);
+  assert.deepEqual(w.resumes, []);
+});
+
+test("a resumed session after another station still resets the worktree first", async () => {
+  const { w, r, session } = world();
+  const transcript = join(r.home, ".claude", "projects", "-wt", `${ID}.jsonl`);
+  w.agent = async () => {
+    writeFileSync(join(r.wt, "a.txt"), "changed\n");
+    mkdirSync(join(r.home, ".claude", "projects", "-wt"), { recursive: true });
+    writeFileSync(transcript, "{}\n");
+    return reply(1);
+  };
+  await session.run(station("triage"), { branch: "factory-triage", prompt: "p", signal: signal() });
+  w.agent = async () => {
+    // What the resumed agent sees: a clean tree on the ticket's branch, its transcript still there.
+    assert.equal(r.git(r.wt, "rev-parse", "--abbrev-ref", "HEAD").trim(), TICKET);
+    assert.equal(readFileSync(join(r.wt, "a.txt"), "utf8"), "main\n");
+    assert.ok(existsSync(transcript), "the session transcript survives the switch");
+    return reply(2);
+  };
+  assert.deepEqual(await session.session(station("implement"), { branch: TICKET, prompt: "p", signal: signal(), resume: ID }),
+    { result: { n: 2 }, sessionId: ID });
+  assert.equal(w.resumes.length, 1);
+  assert.ok(w.logs.includes("switching stations took 0.0s"));
 });

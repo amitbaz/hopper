@@ -78,7 +78,7 @@ export type Ticket = {
   state: State;
   teamStates: State[];
   labels: Label[];
-  comments: { author: string; authorId: string | null; authorUrl: string | null; body: string; createdAt: string }[];
+  comments: { id: string; author: string; authorId: string | null; authorUrl: string | null; body: string; createdAt: string }[];
 };
 
 export type Blocker = { id: string; identifier: string; url: string; stateType: string };
@@ -101,7 +101,7 @@ type IssueData = {
   state: State;
   team: { states: { nodes: State[] } };
   labels: { nodes: { id: string; name: string; parent: { name: string } | null }[] };
-  comments: { nodes: { body: string; createdAt: string; user: { id: string; name: string; url: string } | null }[] };
+  comments: { nodes: { id: string; body: string; createdAt: string; user: { id: string; name: string; url: string } | null }[] };
 };
 
 export async function getTicket(gql: Gql, issueId: string): Promise<Ticket> {
@@ -114,7 +114,7 @@ export async function getTicket(gql: Gql, issueId: string): Promise<Ticket> {
       state { ${STATE} }
       team { states(first: 100) { nodes { ${STATE} } } }
       labels(first: 50) { nodes { id name parent { name } } }
-      comments(first: 100) { nodes { body createdAt user { id name url } } }
+      comments(first: 100) { nodes { id body createdAt user { id name url } } }
     } }`,
     { id: issueId },
   );
@@ -136,7 +136,7 @@ export async function getTicket(gql: Gql, issueId: string): Promise<Ticket> {
     labels: issue.labels.nodes.map((l) => ({ id: l.id, name: l.name, parent: l.parent?.name ?? null })),
     // Linear returns connections newest first.
     comments: issue.comments.nodes
-      .map((c) => ({ author: c.user?.name ?? "unknown", authorId: c.user?.id ?? null, authorUrl: c.user?.url ?? null, body: c.body, createdAt: c.createdAt }))
+      .map((c) => ({ id: c.id, author: c.user?.name ?? "unknown", authorId: c.user?.id ?? null, authorUrl: c.user?.url ?? null, body: c.body, createdAt: c.createdAt }))
       .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
   };
 }
@@ -205,6 +205,12 @@ export async function postComment(gql: Gql, issueId: string, body: string): Prom
     { issueId, body });
   if (!res.commentCreate?.success || !res.commentCreate.comment) throw new SafeError("Linear commentCreate did not succeed");
   return res.commentCreate.comment.id;
+}
+
+export function updateComment(gql: Gql, id: string, body: string): Promise<void> {
+  return mutate(gql, "commentUpdate",
+    `mutation($id: String!, $input: CommentUpdateInput!) { commentUpdate(id: $id, input: $input) { success } }`,
+    { id, input: { body } });
 }
 
 export function removeLabel(gql: Gql, issueId: string, labelId: string): Promise<void> {

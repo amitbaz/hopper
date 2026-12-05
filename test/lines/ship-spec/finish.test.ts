@@ -30,7 +30,7 @@ async function finish(
 }
 // Posted during this run unless told otherwise: the run's request was at 09:59.
 const comment = (t: ReturnType<typeof specWorld>, n: number, body: string, createdAt = "2026-12-01T10:00:00.000Z") =>
-  t.w.tickets[uuid(n)].comments.push({ author: "f", authorId: ME, authorUrl: null, body, createdAt });
+  t.w.tickets[uuid(n)].comments.push({ id: "c1", author: "f", authorId: ME, authorUrl: null, body, createdAt });
 
 const record = (n: number) => recordMarkdown({ status: "approved", rounds: n - 1, open: [], notes: [] },
   [{ command: "npm test", result: `${n} passed` }]);

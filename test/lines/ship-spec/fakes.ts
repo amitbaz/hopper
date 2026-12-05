@@ -50,7 +50,7 @@ export function specWorld() {
     id: uuid(n), identifier: `SPEC-${n}`, title: `Ticket ${n}`, description: `Do ${n}.`, url: specRef(n).url,
     branchName: `amy/spec-${n}`, delegateId: null, parent: { id: SPEC_ID, identifier: "SPEC-1", url: "", delegateId: ME, stateType: "unstarted" },
     blockers: [], state: TODO, teamStates: ALL, labels: [],
-    comments: [{ author: "factory", authorId: ME, authorUrl: null, body: `${TRIAGE_HEADER}\n\n## Agent Brief\nDo it.`, createdAt: "2026-12-01T09:00:00.000Z" }], ...o,
+    comments: [{ id: "c1", author: "factory", authorId: ME, authorUrl: null, body: `${TRIAGE_HEADER}\n\n## Agent Brief\nDo it.`, createdAt: "2026-12-01T09:00:00.000Z" }], ...o,
   });
   const w = {
     calls, activities, saved, timers,
@@ -68,7 +68,7 @@ export function specWorld() {
     } as Record<string, Ticket>,
     children: [uuid(2), uuid(3), uuid(4)], // in sort order
     session: { stopRequestedAt: null as string | null, dismissedAt: null as string | null,
-      messages: [] as { from: "person" | "agent"; body: string }[] },
+      messages: [] as { from: "person" | "agent"; body: string; at: string }[], taken: [] as string[] },
     left: false,
     noteComments: {} as Record<string, { body: string; authorId: string | null }>,
     // Git: what origin holds, each local branch's trailers, and merge answers by `from`.
@@ -149,9 +149,10 @@ export function specWorld() {
       },
       clearDelegate: async (id) => { hit("clearDelegate", `undelegate:${name(id)}`); w.tickets[id].delegateId = null; },
       addEyes: async (id) => hit("eyes", `eyes:${name(id)}`),
+      updateComment: async () => {},
       postComment: async (id, body) => {
         hit("comment", `comment:${name(id)}`);
-        w.tickets[id].comments.push({ author: "factory", authorId: ME, authorUrl: null, body, createdAt: new Date(w.time).toISOString() });
+        w.tickets[id].comments.push({ id: "c1", author: "factory", authorId: ME, authorUrl: null, body, createdAt: new Date(w.time).toISOString() });
         const cid = `comment-${Object.keys(w.noteComments).length + 1}`;
         w.noteComments[cid] = { body, authorId: ME };
         return cid;
@@ -197,6 +198,13 @@ export function specWorld() {
     },
     runImplement: agent("implement", () => w.implement()),
     runTriage: agent("triage", () => w.triage()),
+    // Only startOrder's single-ticket route reaches this.
+    runWork: agent("work", async () => ({
+      result: { status: "done" as const, headline: "built", summary: "Built it.", checks: [], brief: "Brief.", decisions: [] }, sessionId: null,
+    })),
+    redact: (s) => s,
+    lingerMs: 0,
+    sleep: async () => {},
     runReview: agent("review", () => w.review()),
     runPr: agent("write-pr", async () => w.prText),
     runPlan: agent("plan", () => w.plan()),

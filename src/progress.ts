@@ -3,13 +3,17 @@
 // Nothing here goes to the Actions log, which can be public.
 import type { PlanStatus, PlanStep } from "./agent-session.ts";
 import type { Linear } from "./foreman.ts";
-import { LIVE, stillWorking } from "./voice.ts";
+import { cut } from "./ledger.ts";
+import { HEADLINE, HEADLINE_MAX, LIVE, STEP_MAX, stillWorking } from "./voice.ts";
 
 export const LIVE_EVERY_MS = 20_000;
 // Linear marks a session stale 30 minutes after its last activity.
 export const CHECK_IN_AFTER_MS = 20 * 60_000;
 export const PARAMETER_MAX = 200;
 const SUMMARY_MAX = 255;
+
+const WRITES = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
+const TODO_STATUS: Record<string, PlanStatus> = { pending: "pending", in_progress: "inProgress", completed: "completed" };
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
@@ -65,6 +69,14 @@ export type Progress = {
   checkIn(minutes: number): void;
   link(label: string, url: string): Promise<void>;
   summary(text: string): Promise<void>;
+  // From now on live() maps the agent's TodoWrite to the checklist steps, and, after the first file edit, the headline.
+  followTodos(): void;
+  // Entries shown after the agent's steps. Sends the plan.
+  tail(entries: PlanStep[]): Promise<void>;
+  // The session's summary capped at HEADLINE_MAX; a repeat of the last value is skipped.
+  headline(text: string): Promise<void>;
+  // fn runs once, on the first file edit.
+  onFirstWrite(fn: () => void): void;
   // Logs, by step name, what failed in the background since the last call. Call it outside muted().
   report(): void;
 };
@@ -85,6 +97,13 @@ export function createProgress(o: {
   let lastLive = -Infinity;
   let pending: { action: string; parameter: string } | null = null;
   let cancelTimer: (() => void) | null = null;
+  let following = false;
+  let tailSteps: PlanStep[] = [];
+  let lastHeadline = "";
+  let firstWrite: (() => void) | null = null;
+  // The headline says "Building" only once the agent has edited a file, so a triage or a discussion never does.
+  let wrote = false;
+  let doing = "";
   const background = new Map<string, unknown>();
 
   // The lines await these, in one queue, so they land in order and a checklist update never overtakes a later one.
@@ -104,8 +123,21 @@ export function createProgress(o: {
   };
   const sendPlan = () => {
     if (!steps) return Promise.resolve();
-    const plan = steps.map((s) => ({ ...s }));
+    const plan = [...steps, ...tailSteps].map((s) => ({ ...s }));
     return send("updating the checklist", () => o.linear.setPlan(o.sessionId, plan));
+  };
+
+  // Linear renders the checklist and headline as plain text, so a backtick would show as one.
+  const plain = (text: string, max: number) => cut(o.redact(text.replace(/`/g, "")).replace(/\s+/g, " ").trim(), max);
+  const followTodoWrite = (input: Record<string, unknown>) => {
+    const list = Array.isArray(input.todos) ? input.todos : [];
+    steps = list.map((t) => ({
+      content: plain(str(t?.content), STEP_MAX),
+      status: TODO_STATUS[str(t?.status)] ?? "pending",
+    }));
+    void sendPlan();
+    doing = str(list.find((t) => t?.status === "in_progress")?.activeForm);
+    if (wrote && doing) void progress.headline(HEADLINE.building(doing));
   };
 
   const flush = () => {
@@ -122,7 +154,7 @@ export function createProgress(o: {
     pending = null;
   };
 
-  return {
+  const progress: Progress = {
     plan(next) {
       steps = next.map((s) => ({ ...s }));
       return sendPlan();
@@ -142,6 +174,12 @@ export function createProgress(o: {
     live(line) {
       const use = toolUse(line);
       if (!use) return;
+      if (WRITES.has(use.name) && !wrote) {
+        wrote = true;
+        if (following && doing) void progress.headline(HEADLINE.building(doing));
+      }
+      if (firstWrite && WRITES.has(use.name)) { const fn = firstWrite; firstWrite = null; fn(); }
+      if (following && use.name === "TodoWrite") { followTodoWrite(use.input); return; }
       const d = describe(use.name, use.input);
       // Redacted before it is cut, so a cut can't leave part of a secret.
       const parameter = o.redact(d.parameter).replace(/\s+/g, " ").trim();
@@ -181,5 +219,24 @@ export function createProgress(o: {
       for (const [step, err] of background) o.log(step, err);
       background.clear();
     },
+    followTodos() {
+      following = true;
+      steps ??= [];
+    },
+    tail(entries) {
+      steps ??= [];
+      tailSteps = entries.map((e) => ({ content: plain(e.content, STEP_MAX), status: e.status }));
+      return sendPlan();
+    },
+    headline(text) {
+      const t = plain(text, HEADLINE_MAX);
+      if (!t || t === lastHeadline) return Promise.resolve();
+      lastHeadline = t;
+      return send("setting the summary", () => o.linear.setSummary(o.sessionId, t));
+    },
+    onFirstWrite(fn) {
+      firstWrite = fn;
+    },
   };
+  return progress;
 }

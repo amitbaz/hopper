@@ -1,5 +1,5 @@
 // In-memory Linear and GitHub for the harness tests.
-import type { E2eGitHub, E2eLinear, PullRequest, WorkflowRun } from "../../src/e2e/clients.ts";
+import type { E2eGitHub, E2eLinear, PullRequest, SessionView, WorkflowRun } from "../../src/e2e/clients.ts";
 import { loadConfig } from "../../src/e2e/config.ts";
 import type { Ticket } from "../../src/linear.ts";
 
@@ -57,12 +57,13 @@ export function fakeGitHub(o: { lock?: { note: string; createdAt: number } } = {
   };
 }
 
-export const IDS = { teamId: "team", markerLabelId: "marker", repoLabelId: "repo", foremanId: "app-user" };
+export const IDS = { teamId: "team", stateId: "backlog", markerLabelId: "marker", repoLabelId: "repo", foremanId: "app-user" };
 
 export function fakeLinear() {
   const calls: string[] = [];
   const issues = new Map<string, { title: string; description: string; labelIds: string[] }>();
   let n = 0;
+  const state: { view: SessionView | null } = { view: null };
   const linear: E2eLinear = {
     async resolve() { return IDS; },
     async createIssue(i) {
@@ -74,6 +75,8 @@ export function fakeLinear() {
     async delegate(id, user) { calls.push(`delegate ${id} ${user}`); },
     async ticket() { return {} as Ticket; },
     async deleteIssue(id) { calls.push(`delete ${id}`); issues.delete(id); },
+    async session() { return state.view; },
+    async replyInSession(id, body) { calls.push(`reply ${id} ${body}`); },
   };
-  return { linear, calls, issues };
+  return { linear, calls, issues, state };
 }

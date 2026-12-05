@@ -20,7 +20,7 @@ _Avoid_: Bot, dispatcher, orchestrator
 
 **Line** *(full: **Production Line**)*:
 An end-to-end sequence of Stations and Gates that turns an Order into a specific deliverable (such as shipping a Ticket, shipping a Spec, breaking down an idea, or researching a question).
-_Avoid_: Workflow, pipeline, mode, procedure
+_Avoid_: Workflow, pipeline, procedure
 
 **Station**:
 A self-contained specialist unit with one responsibility, one prompt, and a typed result. A Station never contacts the issue tracker or knows which Line invoked it.
@@ -35,21 +35,41 @@ The conversation thread attached to an Order in the issue tracker where the Owne
 _Avoid_: Thread, chat, run
 
 **Checklist**:
-The list of a Run's Stations on its Session (Linear's agent `plan`), each pending, in progress, completed or canceled. Not the plan Station, which plans a spec's wave.
+The list of a Spec Run's waves on its Session (Linear's agent `plan`), each pending, in progress, completed or canceled. A Ticket's Session shows a Job card instead. Not the plan Station, which plans a spec's wave.
 _Avoid_: Plan, todo list
+
+**Working session**:
+The one Claude Code session that works a Ticket from the first read to the hand-off: it picks the Mode, asks, builds, and takes the Owner's replies and the reviewer's fixes into the same conversation. It is not the Session, which is the thread in the issue tracker.
+_Avoid_: Agent, triage pass, implement pass
+
+**Job card**:
+What a Ticket's Session shows of the current state, updated in place: a headline (one sentence), steps taken from the working session's own to-do list, the decisions and the review's outcome, and the Live line. It is read as it stands, not as a history.
+_Avoid_: Progress log, status feed
+
+**Ledger**:
+The one comment on a Ticket, edited in place, that lists every decision made on it (*You decided*, *I decided*, or still open) and folds the brief a fresh working session restarts from. Decisions that belong in the repo are recorded there the repo's own way.
+_Avoid_: Brief comment, decision log
+
+**Mode**:
+How the working session handles a Ticket when the Owner's words don't say. *Just do it*: nothing is the Owner's to decide, so build. *Build and flag*: some decisions would have been the Owner's but are settled or can be vetoed in review, so build and flag them *I decided*. *Think together*: a decision that is the Owner's is open, so ask about only those, in one round, then build.
+_Avoid_: Level, tier
+
+**Linger**:
+The time a job waits, with its sandbox and working session kept, for the Owner's reply to a round of decisions (`linger-minutes`, 15 by default). A reply within it reaches the same session; after it, a reply starts a new job from the ledger.
+_Avoid_: Timeout, idle, hold
 
 **Live line**:
 One replaceable line on the Session saying what a Station's agent is doing now.
 _Avoid_: Feed, log
 
 **Milestone**:
-A permanent line on the Session that ends a Station and the agent's turn.
+A permanent line on a Spec's Session that ends a Station and the agent's turn. A Ticket's Session has none.
 
 **Check-in**:
 A short line the Foreman posts when a Session has been quiet for 20 minutes, so it never goes stale.
 
 **Decision Gate**:
-A point where the Foreman pauses the Run and asks the Owner in the Session (missing information, design proposal, blocked question, or pull request review).
+A point where the Foreman pauses the Run and asks the Owner in the Session (missing information, design proposal, blocked question, or pull request review). Only a Spec's Tickets pass one. A single Ticket asks a round of decisions in its working session instead (see Mode and Linger).
 
 **Quality Gate**:
 An automated check inside a Run (test suite, typecheck, merge check, or review Station) that requires no Owner action.

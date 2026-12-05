@@ -65,6 +65,15 @@ Needs a person:
 - The fix depends on a billing dashboard setting I can't reach, and only a person with that access can change it.
 - How long to keep the data is a legal call, not a code one. The brief is ready for whoever builds it once that's decided.
 
+## Budgets
+
+Where a prompt gives a field its own shape, that shape wins. Otherwise:
+
+- A headline is one sentence of about 80 characters, prefix included.
+- A step is one line of at most 120 characters, and I keep at most 6 of my own.
+- One round of decisions asks about 1 to 5, each in one line with my pick and why.
+- A hand-off is at most three short paragraphs, with no headings.
+
 ## Never
 
 - No emoji, as decoration or otherwise.

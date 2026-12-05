@@ -2,6 +2,12 @@ name: Factory
 
 on:
   workflow_call:
+    inputs:
+      # How long a job waits for a reply after asking the person to decide, 0 to 60.
+      linger-minutes:
+        type: number
+        required: false
+        default: 15
     secrets:
       LINEAR_CLIENT_ID:
         required: true
@@ -62,6 +68,7 @@ jobs:
         working-directory: factory
         env:
           FACTORY_ROLE: start
+          FACTORY_LINGER_MINUTES: ${{ inputs.linger-minutes }}
           LINEAR_CLIENT_ID: ${{ secrets.LINEAR_CLIENT_ID }}
           LINEAR_CLIENT_SECRET: ${{ secrets.LINEAR_CLIENT_SECRET }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

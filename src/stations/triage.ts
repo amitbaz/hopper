@@ -1,10 +1,9 @@
 import { z } from "zod";
-import { designLabelId, hasDesignLabel } from "../conditions.ts";
 import type { AgentInput, GitDeps, Kit, Linear } from "../foreman.ts";
 import type { Ticket } from "../linear.ts";
 import { type Outcome, WONTFIX_WHY } from "../outcome.ts";
 import { buildPrompt, type PromptExtra } from "../prompt.ts";
-import { PROPOSAL_FALLBACK, TRIAGE_WONTFIX_HEAD } from "../voice.ts";
+import { TRIAGE_WONTFIX_HEAD } from "../voice.ts";
 
 export const TRIAGE_BRANCH = "factory-triage";
 export const TRIAGE_MODEL = "claude-sonnet-5-5";
@@ -33,9 +32,6 @@ const withHeading = (head: string, body: string) => {
   return `${head}\n\n${b}`;
 };
 
-const summaryOf = (brief: string) =>
-  /\*\*Summary:\*\*[^\S\r\n]*(.+)/.exec(brief)?.[1]?.trim() || PROPOSAL_FALLBACK;
-
 export function triageComment(r: TriageResult): string {
   const body = r.status === "ready" ? withHeading(BRIEF_HEAD, r.brief)
     : r.status === "propose" ? withHeading(PROPOSAL_HEAD, r.brief)
@@ -48,24 +44,17 @@ export function triageComment(r: TriageResult): string {
 // With `base`, a spec's branch: the throwaway triage branch is cut from it, so triage sees earlier waves' work.
 export async function triage(
   ticket: Ticket, kit: Kit,
-  deps: { git: Pick<GitDeps, "prepareBranch">; linear: Pick<Linear, "postComment" | "removeLabel" | "getTicket">; runTriage(a: AgentInput): Promise<TriageResult> },
+  deps: { git: Pick<GitDeps, "prepareBranch">; linear: Pick<Linear, "postComment" | "getTicket">; runTriage(a: AgentInput): Promise<TriageResult> },
   opts: { base?: string; extra?: PromptExtra } = {},
 ): Promise<Ticket | Outcome> {
   const { linear } = deps;
   await deps.git.prepareBranch({ branch: TRIAGE_BRANCH, continueFrom: false, openPr: null }, opts.base);
   kit.log("running triage");
-  let r = await kit.watch(
+  const r = await kit.watch(
     TRIAGE_BRANCH, buildPrompt("triage", ticket, kit.messages, kit.me, opts.extra), TRIAGE_TIMEOUT_MS, deps.runTriage);
-  if (r.status === "ready" && hasDesignLabel(ticket.labels)) {
-    r = { status: "propose", brief: r.brief, proposal: summaryOf(r.brief) };
-  }
   if (r.status !== "ready") {
     try { await linear.postComment(ticket.id, triageComment(r)); } catch (err) { kit.log("posting the triage comment", err); }
     if (r.status === "propose") {
-      const labelId = designLabelId(ticket.labels);
-      if (labelId) {
-        try { await linear.removeLabel(ticket.id, labelId); } catch (err) { kit.log("removing the design label", err); }
-      }
       return { kind: "propose", proposal: r.proposal };
     }
     if (r.status === "needs-info") return { kind: "needs-info", questions: r.questions };
