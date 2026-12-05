@@ -16,7 +16,7 @@ import type { Finding, ReviewEnd, ReviewResult } from "../../src/stations/review
 import { TRIAGE_HEADER } from "../../src/stations/triage.ts";
 import type { WorkResult } from "../../src/stations/work.ts";
 import {
-  CI_NOTE, FAILED, HEADLINE, LINK, LIVE, PR_SETTING, REPLY_TAKEN, REVIEW_SAID, SAFE, resultEvidence, TAKE_ALL, TRIAGED_IMPLEMENTING, WORKFLOW_NOTE,
+  CI_NOTE, FAILED, HEADLINE, LINK, LIVE, PR_SETTING, REPLY_TAKEN, REQUEST_TAKEN, REVIEW_SAID, SAFE, resultEvidence, TAKE_ALL, TRIAGED_IMPLEMENTING, WORKFLOW_NOTE,
   WORKFLOW_NOTE_TOO_LARGE, closing, decideBody, failure, handOff, reviewOpenNote, reviewStep, stillWorking,
 } from "../../src/voice.ts";
 
@@ -148,7 +148,7 @@ function world() {
       postActivity: async (_s, a) => {
         hit(a.type);
         activities.push({ ...a, at: w.time });
-        if (a.type === "thought" && a.body === REPLY_TAKEN) w.session.taken.push(new Date(w.time).toISOString());
+        if (a.type === "thought" && (a.body === REPLY_TAKEN || a.body === REQUEST_TAKEN)) w.session.taken.push(new Date(w.time).toISOString());
       },
       postAction: async (_s, a) => { if (w.fail.has("action")) throw new Error("secret"); w.actions.push({ ...a, at: w.time }); },
       setPlan: async (_s, plan) => { if (w.fail.has("plan")) throw new Error("secret"); w.plans.push(plan); },
@@ -646,6 +646,95 @@ test("Review Focus 2: a reply sent while the resumed session works is not taken,
   assert.equal(t.w.workInputs.at(-1)!.resume, undefined);
 });
 
+// leftStartedAfter as Linear answers it: the ticket left a started state after `since`.
+const realLeft = (t: World) => {
+  t.deps.linear.leftStartedAfter = async (_id, since) => t.w.moves.some((m) => m.from.type === "started" && m.at > Date.parse(since));
+};
+const say = (t: World, body: string, at = t.w.time) => {
+  const m = { from: "person" as const, body, at: new Date(at).toISOString() };
+  t.w.session.messages.push(m);
+  return m.at;
+};
+
+test("a reply sent while the job builds is answered by its queued run", async () => {
+  const t = world();
+  realLeft(t);
+  say(t, "@hopper build it", Date.parse(payload.requestedAt));
+  let mid = "";
+  t.w.agent = async () => {
+    edit(t);
+    await t.advance(10 * MIN);
+    // The person presses Send mid-build; Linear queues a run with this request time.
+    mid = say(t, "Also rename it.");
+    await t.advance(10 * MIN);
+    return DONE;
+  };
+  assert.equal(await t.run(), "done");
+  assert.equal(t.w.ticket.state, IN_REVIEW);
+  t.w.agent = async () => DONE;
+  assert.equal(await shipTicket({ ...payload, requestedAt: mid }, t.deps), "done");
+  assert.ok(t.w.workInputs.at(-1)!.prompt.includes("REQUEST\nAlso rename it."));
+});
+
+test("a request a run already read is still skipped by its queued run", async () => {
+  const t = world();
+  realLeft(t);
+  // Two requests queue before the first run starts; the first run reads both.
+  say(t, "@hopper build it", Date.parse(payload.requestedAt));
+  const second = say(t, "@hopper build it", Date.parse(payload.requestedAt) + 1_000);
+  t.w.agent = async () => { edit(t); return DONE; };
+  assert.equal(await t.run(), "done");
+  const before = t.calls.length;
+  assert.equal(await shipTicket({ ...payload, requestedAt: second }, t.deps), "skipped");
+  assert.equal(t.calls.length, before);
+  assert.equal(t.w.logs.at(-1), "skipped: the reply was already answered");
+});
+
+test("two replies sent during one resume are both answered", async () => {
+  const t = world();
+  realLeft(t);
+  const r: string[] = [];
+  t.w.agent = async ({ resume }) => {
+    if (resume === undefined) return ASK;
+    edit(t);
+    await t.advance(MIN);
+    r.push(say(t, "R2: and log it"));
+    await t.advance(MIN);
+    r.push(say(t, "R3: and test it"));
+    await t.advance(MIN);
+    return DONE;
+  };
+  t.w.onSleep = replyOnce(t, "R1: poll it");
+  assert.equal(await t.run(), "done");
+  t.w.agent = async () => DONE;
+  // R2's run reads R3 too, so R3's run finds it taken.
+  assert.equal(await shipTicket({ ...payload, requestedAt: r[0] }, t.deps), "done");
+  const prompt = t.w.workInputs.at(-1)!.prompt;
+  assert.ok(prompt.includes("R2: and log it") && prompt.includes("REQUEST\nR3: and test it"));
+  assert.equal(await shipTicket({ ...payload, requestedAt: r[1] }, t.deps), "skipped");
+});
+
+test("a reply sent mid-build is taken with the answer to the question that follows", async () => {
+  const t = world();
+  realLeft(t);
+  let mid = "";
+  t.w.agent = async ({ resume }) => {
+    if (resume !== undefined) return DONE;
+    edit(t);
+    await t.advance(MIN);
+    mid = say(t, "Also rename it.");
+    await t.advance(MIN);
+    return ASK;
+  };
+  t.w.onSleep = () => { if (t.w.session.messages.length === 1) say(t, "1: yes"); };
+  assert.equal(await t.run(), "done");
+  const reply = t.w.workInputs[1].prompt;
+  assert.ok(reply.includes("Also rename it.") && reply.includes("1: yes"));
+  const before = t.calls.length;
+  assert.equal(await shipTicket({ ...payload, requestedAt: mid }, t.deps), "skipped");
+  assert.equal(t.calls.length, before);
+});
+
 test("a reply held during the turn and delivered with the question is not skipped by its queued run", async () => {
   const t = world();
   t.deps.lingerMs = 0;
@@ -713,7 +802,9 @@ test("discuss: answer posted as one response, no state change, no push, no ledge
   t.w.session.messages = [{ from: "person", body: "What are the trade-offs?", at: payload.requestedAt }];
   t.w.agent = async () => ({ status: "answer", answer: "A is faster; B is simpler. I'd pick B.", decisions: [] });
   assert.equal(await t.run(), "answered");
-  assert.deepEqual(t.calls, [...START, "response", "save:true"]);
+  // The run marks the request read before it starts, so a duplicate of it skips.
+  assert.deepEqual(t.calls, ["save:false", "thought", ...START.slice(1), "response", "save:true"]);
+  assert.equal(t.activities[0].body, REQUEST_TAKEN);
   assert.equal(t.last().body, "A is faster; B is simpler. I'd pick B.");
   assert.ok(t.w.workInputs[0].prompt.includes("REQUEST\nWhat are the trade-offs?"));
   assert.equal(t.w.summaries.at(-1), HEADLINE.answered);

@@ -16,10 +16,10 @@ import { PR_TIMEOUT_MS, writePr } from "../stations/pr.ts";
 import { REVIEW_TIMEOUT_MS, type ReviewResult } from "../stations/review.ts";
 import { REPLY_TIMEOUT_MS, WORK_TIMEOUT_MS, asLoopResult, resumeWork, work, type WorkResult, type WorkRun } from "../stations/work.ts";
 import {
-  CI_NOTE, FAILED, HEADLINE, LINK, PR_SETTING, REPLY_TAKEN, SAFE, TAKE_ALL, closing, decideBody, handOff, reviewStep, utcTime,
+  CI_NOTE, FAILED, HEADLINE, LINK, PR_SETTING, REPLY_TAKEN, REQUEST_TAKEN, SAFE, TAKE_ALL, closing, decideBody, handOff, reviewStep, utcTime,
 } from "../voice.ts";
 import { createWatch } from "../watch.ts";
-import { MATCH_MS, alreadyTaken, waitForReply } from "./linger.ts";
+import { MATCH_MS, alreadyTaken, requestMessage, waitForReply } from "./linger.ts";
 import { PR_RESERVE_MS, STEP_BUDGET_MS, reviewAndFix, type Built } from "./review-loop.ts";
 
 type Done = Extract<WorkResult, { status: "done" }>;
@@ -83,7 +83,11 @@ export async function shipTicket(
   const skip = (why: string) => { deps.log(`skipped: ${why}`); return "skipped" as const; };
   if (!check.ok) return skip("the ticket does not meet the start conditions");
   if (!sameRepo(check.repo, deps.repo)) return skip("the repo label names another repository");
-  if (await linear.leftStartedAfter(issueId, requestedAt)) return skip("this request is older than the last run's end");
+  // A request with a person message is judged by the marks of the jobs that read it (below), since a reply sent
+  // while a job built is followed by that job's end without being read. One without falls back to state history.
+  if (!requestMessage(session, requestedAt) && await linear.leftStartedAfter(issueId, requestedAt)) {
+    return skip("this request is older than the last run's end");
+  }
   if (stoppedSince(session)) {
     try {
       await removeDelegate();
@@ -94,7 +98,7 @@ export async function shipTicket(
     }
     return "stopped";
   }
-  // A reply a lingering job already took also queued this run.
+  // A message an earlier job read, at its start or in its linger, also queued this run.
   if (alreadyTaken(session, requestedAt)) return skip("the reply was already answered");
 
   const deadline = deps.now() + STEP_BUDGET_MS;
@@ -103,6 +107,14 @@ export async function shipTicket(
     issueId, sessionId, todoStateId: ticket.state.id, inProgressStateId: inProgress?.id ?? null, reported: false,
   };
   deps.state.write(state);
+
+  // Marks the person messages so far as read, so their queued runs skip. The session is read again after the mark,
+  // so a message sent just before it is one this job sees.
+  let seen = session;
+  if (session.messages.some((m) => m.from === "person")) {
+    await progress.thought(REQUEST_TAKEN);
+    try { seen = await linear.getSession(sessionId); } catch (err) { deps.log("reading the session", err); }
+  }
 
   // Where the run holds the ticket: where it started, or In Progress once the agent edits a file.
   const held = new Set([ticket.state.id, ...(inProgress ? [inProgress.id] : [])]);
@@ -125,7 +137,7 @@ export async function shipTicket(
   };
 
   const watch = createWatch({ progress, isStopped, now: deps.now, every: deps.every, log: deps.log });
-  const kit: Kit = { me, messages: session.messages, log: deps.log, watch: watch.watch };
+  const kit: Kit = { me, messages: seen.messages, log: deps.log, watch: watch.watch };
   // Each station is one collapsible section of the Actions log.
   const section = async <T>(name: string, station: () => Promise<T>): Promise<T> => {
     deps.log(`::group::${name}`);
@@ -185,7 +197,7 @@ export async function shipTicket(
     // The session keeps the last job's plan until this job's first TodoWrite, so clear it now.
     await progress.tail([]);
     moveOnFirstWrite();
-    const last = session.messages.filter((m) => m.from === "person").at(-1);
+    const last = kit.messages.filter((m) => m.from === "person").at(-1);
     const request = last && Date.parse(last.at) >= Date.parse(requestedAt) - MATCH_MS ? last.body : null;
     const inTriage = ticket.state.type === "triage";
     const r0 = run = await section("Work", () => work(ticket, kit, deps, isStopped, { inTriage, ledger: ledgerBody, request }));
@@ -236,15 +248,22 @@ export async function shipTicket(
         end = "asked";
         break;
       }
-      lastTaken = reply.at;
-      kit.messages.push({ from: "person", body: reply.body, at: reply.at });
-      // The mark a queued run for this reply finds, so it skips.
+      // The mark a queued run for this reply finds, so it skips. Every person message this job has not read is
+      // taken with the reply and read after the mark: one sent while the session built or resumed, or a second reply.
       await progress.thought(REPLY_TAKEN);
+      let taken: Kit["messages"] = [{ from: "person", body: reply.body, at: reply.at }];
+      try {
+        const read = new Set(kit.messages.filter((m) => m.from === "person").map((m) => m.at));
+        const unread = (await linear.getSession(sessionId)).messages.filter((m) => m.from === "person" && !read.has(m.at));
+        if (unread.length > 0) taken = unread;
+      } catch (err) { deps.log("reading the session", err); }
+      lastTaken = taken.at(-1)!.at;
+      kit.messages.push(...taken);
       // The round's decisions wait for the resumed result to report them as decided.
       await progress.tail(planEntries(asked!.decisions).map((e) => (e.status === "completed" ? e : { ...e, status: "pending" })));
       await progress.headline(HEADLINE.reading);
       moveOnFirstWrite();
-      const replied = reply.body;
+      const replied = taken.map((m) => m.body).join("\n\n");
       await section("Work", async () => {
         try { r0.result = await resume(buildReplyPrompt(replied), Math.min(REPLY_TIMEOUT_MS, leftForReply())); } catch (err) {
           r0.result = undefined;

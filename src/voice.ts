@@ -219,6 +219,8 @@ export const reviewMarkdown = (r: ReviewEnd): string => `**Review**\n${reviewLin
 export const recordMarkdown = (r: ReviewEnd, checks: Check[]): string =>
   paragraphs(reviewMarkdown(r), `**Checks**\n${evidenceLines(checks)}`);
 export const REPLY_TAKEN = "Got your reply. Picking it up.";
+// A job's mark that it read the session's messages so far; the queued run of any of them skips.
+export const REQUEST_TAKEN = "On it. Reading the ticket and this thread.";
 
 // The board: the session's headline and plan, and the decisions a person is asked to make.
 

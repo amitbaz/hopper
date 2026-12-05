@@ -1,6 +1,6 @@
 // Every Linear agent-session API call lives here.
 import { mutate, type Gql } from "./linear.ts";
-import { REPLY_TAKEN } from "./voice.ts";
+import { REPLY_TAKEN, REQUEST_TAKEN } from "./voice.ts";
 
 export type Activity = {
   type: "thought" | "response" | "elicitation" | "error";
@@ -113,7 +113,7 @@ export async function getSession(gql: Gql, sessionId: string): Promise<{
     if (t === "AgentActivityPromptContent") messages.push({ from: "person", body, at: n.createdAt });
     else if (t === "AgentActivityResponseContent" || t === "AgentActivityElicitationContent" ||
              t === "AgentActivityErrorContent") messages.push({ from: "agent", body, at: n.createdAt });
-    else if (t === "AgentActivityThoughtContent" && body === REPLY_TAKEN) taken.push(n.createdAt);
+    else if (t === "AgentActivityThoughtContent" && (body === REPLY_TAKEN || body === REQUEST_TAKEN)) taken.push(n.createdAt);
   }
   return {
     stopRequestedAt: stops.length ? stops[stops.length - 1].createdAt : null,
