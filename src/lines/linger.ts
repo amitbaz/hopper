@@ -31,12 +31,15 @@ export async function waitForReply(o: {
   return { kind: "timeout" };
 }
 
-// A reply every linger took is marked by a REPLY_TAKEN thought; its queued job finds the mark and skips.
+// The person message a request was queued for, found by its time; a delegation has none.
+export function requestMessage(s: Pick<Session, "messages">, requestedAt: string) {
+  return s.messages.find((m) => m.from === "person" && Date.parse(m.at) >= Date.parse(requestedAt) - MATCH_MS);
+}
+
+// A job marks the person messages it read with a thought: REQUEST_TAKEN after its first read of the session,
+// REPLY_TAKEN when a linger takes replies. Each job reads every person message before its mark, so a request
+// with a mark after its message was consumed, and its queued job skips.
 export function alreadyTaken(s: Pick<Session, "messages" | "taken">, requestedAt: string): boolean {
-  const people = s.messages.filter((m) => m.from === "person");
-  const i = people.findIndex((m) => Date.parse(m.at) >= Date.parse(requestedAt) - MATCH_MS);
-  if (i < 0) return false;
-  const from = Date.parse(people[i]!.at);
-  const to = i + 1 < people.length ? Date.parse(people[i + 1]!.at) : Infinity;
-  return s.taken.some((t) => Date.parse(t) >= from && Date.parse(t) < to);
+  const m = requestMessage(s, requestedAt);
+  return m !== undefined && s.taken.some((t) => Date.parse(t) >= Date.parse(m.at));
 }

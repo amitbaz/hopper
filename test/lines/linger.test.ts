@@ -68,6 +68,12 @@ test("alreadyTaken is false for a reply sent while the resumed session worked", 
   assert.equal(alreadyTaken({ messages, taken }, T(20)), true);
 });
 
+test("alreadyTaken is true for a message a later mark followed, since a job reads every message before its mark", () => {
+  const messages = [person(T(20)), person(T(30))];
+  assert.equal(alreadyTaken({ messages, taken: [T(31)] }, T(20)), true);
+  assert.equal(alreadyTaken({ messages, taken: [T(19)] }, T(20)), false);
+});
+
 test("alreadyTaken is false with no person message", () => {
   assert.equal(alreadyTaken({ messages: [{ from: "agent", body: "q", at: T(1) }], taken: [T(2)] }, T(1)), false);
 });

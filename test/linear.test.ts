@@ -4,7 +4,7 @@ import {
   LINEAR_SCOPES, createLinear, getTicket, appUserId, setState, clearDelegate, setDelegate, addEyes,
   leftStartedAfter, pickStates, postComment, updateComment, removeLabel, getChildren, getComment, type Gql,
 } from "../src/linear.ts";
-import { REPLY_TAKEN } from "../src/voice.ts";
+import { REPLY_TAKEN, REQUEST_TAKEN } from "../src/voice.ts";
 import { SafeError } from "../src/safe-error.ts";
 import { postAction, postActivity, addLink, getSession, setPlan, setSummary } from "../src/agent-session.ts";
 
@@ -419,9 +419,9 @@ test("getSession maps messages oldest first and skips thoughts and actions", asy
   assert.equal(s.dismissedAt, null);
 });
 
-test("getSession gives each message its time and lists REPLY_TAKEN thoughts as taken", async () => {
+test("getSession gives each message its time and lists REPLY_TAKEN and REQUEST_TAKEN thoughts as taken", async () => {
   const s = await getSession(fakeGql(session([
-    act("2026-12-01T03:00:00Z", "AgentActivityThoughtContent", REPLY_TAKEN),
+    act("2026-12-01T03:00:00Z", "AgentActivityThoughtContent", REQUEST_TAKEN),
     act("2026-12-01T02:00:00Z", "AgentActivityThoughtContent", "hmm"),
     act("2026-12-01T01:30:00Z", "AgentActivityThoughtContent", REPLY_TAKEN),
     act("2026-12-01T01:00:00Z", "AgentActivityPromptContent", "please"),

@@ -25,6 +25,7 @@ const samples: Record<string, () => string[]> = {
   TRIAGED_IMPLEMENTING: () => [voice.TRIAGED_IMPLEMENTING],
   stillWorking: () => [voice.stillWorking(9)],
   REPLY_TAKEN: () => [voice.REPLY_TAKEN],
+  REQUEST_TAKEN: () => [voice.REQUEST_TAKEN],
   BUILT_FOR_WAVE: () => [voice.BUILT_FOR_WAVE],
   SET_ASIDE_FOR_WAVE: () => [voice.SET_ASIDE_FOR_WAVE],
   SPEC_PLAN: () => [voice.SPEC_PLAN.plan(1), voice.SPEC_PLAN.build(2), voice.SPEC_PLAN.merge(3), voice.SPEC_PLAN.pr],
