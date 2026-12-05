@@ -7,6 +7,7 @@ import { claudeCode, createSandbox, type Sandbox } from "@ai-hero/sandcastle";
 import { bwrap } from "@ai-hero/sandcastle/sandboxes/bwrap";
 import { z } from "zod";
 import { postActivity } from "./agent-session.ts";
+import { createAttachments } from "./attachments.ts";
 import { createDiagnostics, redactor } from "./diagnostics.ts";
 import { bindLinear, payloadSchema, startOrder, type ForemanDeps } from "./foreman.ts";
 import { botIdentity, createGh, createGit, createPr } from "./git.ts";
@@ -172,11 +173,13 @@ async function main() {
           await diagnostics.settle(); // outside muted(), so a failed post is logged
         }
       },
-      exec: (command) => muted(() => sandbox.exec(command)),
+      exec: (command, stdin) => muted(() => sandbox.exec(command, stdin === undefined ? undefined : { stdin })),
       close: async () => { try { return await muted(() => sandbox.close()); } finally { unguard(); } },
     };
   };
-  const jobSandbox = createJobSandbox({ open: openSandbox, now: Date.now, log, evidence: diagnostics.evidence });
+  // Linear's upload links answer 401 without the app's token, so the host copies the files in; the token stays here.
+  const attach = createAttachments({ upload: gql.upload, log });
+  const jobSandbox = createJobSandbox({ open: openSandbox, now: Date.now, log, evidence: diagnostics.evidence, attach });
 
   const deps: ForemanDeps = {
     linear,

@@ -9,11 +9,27 @@ const GRAPHQL_URL = "https://api.linear.app/graphql";
 
 export type Gql = <T>(query: string, variables?: object) => Promise<T>;
 
+// A file a ticket links to on Linear's upload host, which answers 401 without the app's token.
+export type Upload = { bytes: Uint8Array; ext: string };
+export const UPLOAD_HOST = "uploads.linear.app";
+export const UPLOAD_MAX_BYTES = 10_000_000;
+// The types an agent can open: images and PDFs.
+const UPLOAD_TYPES: Record<string, string> = {
+  "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "application/pdf": "pdf",
+};
+
+// Only https on the upload host itself, so a ticket's link can never carry the token elsewhere.
+function isUploadUrl(url: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const u = new URL(url);
+  return u.protocol === "https:" && u.hostname === UPLOAD_HOST && u.port === "" && u.username === "" && u.password === "";
+}
+
 // Error messages carry the status only, never response bodies, tokens or secrets.
 export function createLinear(
   creds: { clientId: string; clientSecret: string },
   fetchFn: typeof fetch = fetch,
-): Gql {
+): Gql & { upload(url: string): Promise<Upload> } {
   type Cached = { token: Promise<string>; expiresAt: number };
   let cached: Cached | null = null;
 
@@ -54,7 +70,33 @@ export function createLinear(
     });
   }
 
-  return async <T>(query: string, variables?: object): Promise<T> => {
+  // The token goes to the upload host only. A redirect is followed once, without it, and to https only.
+  async function upload(url: string): Promise<Upload> {
+    if (!isUploadUrl(url)) throw new SafeError("Not a Linear upload link");
+    const get = async (entry: Cached) =>
+      fetchFn(url, { headers: { Authorization: `Bearer ${await entry.token}` }, redirect: "manual" });
+    let used = current();
+    let res = await get(used);
+    if (res.status === 401) {
+      if (cached === used) cached = null;
+      used = current();
+      res = await get(used);
+    }
+    if (res.status >= 300 && res.status < 400) {
+      const to = res.headers.get("location");
+      if (!to || !URL.canParse(to, url) || new URL(to, url).protocol !== "https:") throw new SafeError("Linear upload redirect refused");
+      res = await fetchFn(new URL(to, url).toString(), { redirect: "error" });
+    }
+    if (!res.ok) throw new SafeError(`Linear upload request failed: HTTP ${res.status}`);
+    const ext = UPLOAD_TYPES[(res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase()];
+    if (!ext) throw new SafeError("Linear upload has a type an agent cannot open");
+    if (Number(res.headers.get("content-length") ?? 0) > UPLOAD_MAX_BYTES) throw new SafeError("Linear upload is too large");
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.length > UPLOAD_MAX_BYTES) throw new SafeError("Linear upload is too large");
+    return { bytes, ext };
+  }
+
+  const gql = async <T>(query: string, variables?: object): Promise<T> => {
     let used = current();
     let res = await send(used, query, variables);
     if (res.status === 401) {
@@ -67,6 +109,7 @@ export function createLinear(
     if (json.errors?.length) throw new Error(json.errors[0].message);
     return json.data as T;
   };
+  return Object.assign(gql, { upload });
 }
 
 export type State = { id: string; name: string; type: string; position: number };

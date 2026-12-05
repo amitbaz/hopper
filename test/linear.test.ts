@@ -483,3 +483,56 @@ test("only this code's own status-only errors are SafeErrors; GraphQL messages a
   await assert.rejects(createLinear(creds, fakeFetch(tok(), { body: { errors: [{ message: "nope" }] } }).fetchFn)("query{x}"),
     (e) => e instanceof Error && !(e instanceof SafeError));
 });
+
+// Fake fetch for uploads: the token request, then each canned upload response in order.
+function uploadFetch(...responses: (() => Response)[]) {
+  const reqs: Req[] = [];
+  let n = 0;
+  const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+    reqs.push({ url: String(url), init: init ?? {} });
+    if (String(url) === "https://api.linear.app/oauth/token") return new Response(JSON.stringify({ access_token: "tok", expires_in: 3600 }));
+    return responses[Math.min(n++, responses.length - 1)]();
+  }) as typeof fetch;
+  return { reqs, fetchFn };
+}
+const UPLOAD = "https://uploads.linear.app/933d1dba-10c1-4888-ad93-7e8db8f7a44f/cd861ec9-4412-448f-8495-353e2a3bf411/982b3459-9bd8-4716-bc8d-61882a42d7e2";
+const png = () => new Response(new Uint8Array([137, 80, 78, 71]), { headers: { "content-type": "image/png" } });
+
+test("upload fetches a Linear upload with the app's token and names its type", async () => {
+  const { reqs, fetchFn } = uploadFetch(png);
+  const file = await createLinear(creds, fetchFn).upload(UPLOAD);
+  assert.deepEqual(file, { bytes: new Uint8Array([137, 80, 78, 71]), ext: "png" });
+  const req = reqs.find((r) => r.url === UPLOAD)!;
+  assert.equal((req.init.headers as Record<string, string>).Authorization, "Bearer tok");
+  assert.equal(req.init.redirect, "manual");
+});
+
+test("upload never sends the token to another host", async () => {
+  for (const url of ["https://evil.example/x", "http://uploads.linear.app/x", "https://uploads.linear.app.evil.example/x",
+    "https://user@uploads.linear.app/x", "https://uploads.linear.app:8443/x", "not a url"]) {
+    const { reqs, fetchFn } = uploadFetch(png);
+    await assert.rejects(createLinear(creds, fetchFn).upload(url), SafeError);
+    assert.deepEqual(reqs, [], url);
+  }
+});
+
+test("upload follows one redirect to https without the token", async () => {
+  const { reqs, fetchFn } = uploadFetch(
+    () => new Response(null, { status: 302, headers: { location: "https://storage.example/signed?x=1" } }), png);
+  assert.equal((await createLinear(creds, fetchFn).upload(UPLOAD)).ext, "png");
+  const hop = reqs.find((r) => r.url === "https://storage.example/signed?x=1")!;
+  assert.equal((hop.init.headers as Record<string, string> | undefined)?.Authorization, undefined);
+  assert.equal(hop.init.redirect, "error");
+});
+
+test("upload rejects with the status only, and refuses an unknown type or a large file", async () => {
+  const fail = uploadFetch(() => new Response("secret-body", { status: 401 }));
+  await assert.rejects(createLinear(creds, fail.fetchFn).upload(UPLOAD), (e: Error) =>
+    e instanceof SafeError && /401/.test(e.message) && !/secret-body/.test(e.message));
+  const html = uploadFetch(() => new Response("<html>", { headers: { "content-type": "text/html" } }));
+  await assert.rejects(createLinear(creds, html.fetchFn).upload(UPLOAD), SafeError);
+  const big = uploadFetch(() => new Response(new Uint8Array(10_000_001), { headers: { "content-type": "image/jpeg" } }));
+  await assert.rejects(createLinear(creds, big.fetchFn).upload(UPLOAD), SafeError);
+  const plain = uploadFetch(() => new Response(new Uint8Array(1), { status: 302, headers: { location: "http://storage.example/x" } }));
+  await assert.rejects(createLinear(creds, plain.fetchFn).upload(UPLOAD), SafeError);
+});

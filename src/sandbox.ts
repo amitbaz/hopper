@@ -24,7 +24,7 @@ export type Box = {
   run(o: { model: string; prompt: string; idleTimeoutSeconds: number; signal: AbortSignal }): Promise<{ stdout: string; sessionId: string | null }>;
   // Continues a session this sandbox ran, in place: its transcript lives in the sandbox's home.
   resume(o: { model: string; sessionId: string; prompt: string; idleTimeoutSeconds: number; signal: AbortSignal }): Promise<{ stdout: string; sessionId: string | null }>;
-  exec(command: string): Promise<{ stdout: string; stderr: string; exitCode: number }>;
+  exec(command: string, stdin?: string): Promise<{ stdout: string; stderr: string; exitCode: number }>;
   close(): Promise<{ preservedWorktreePath?: string }>;
 };
 
@@ -57,6 +57,8 @@ export function createJobSandbox(o: {
   log(step: string, err?: unknown): void;
   // A station's unusable result, for the Linear session: never the error, which is logged. Never throws.
   evidence?(station: string, e: ReturnType<typeof resultEvidence>): Promise<void>;
+  // Copies the files the prompt links into the sandbox and returns the prompt to send. Never throws.
+  attach?(box: Box, prompt: string): Promise<string>;
 }): JobSandbox {
   let opened: Promise<Box> | undefined;
   let closed = false;
@@ -88,6 +90,7 @@ export function createJobSandbox(o: {
       box = await opened;
       await timed("switching stations", () => switchTo(box, branch));
     }
+    if (o.attach) prompt = await o.attach(box, prompt);
     const agent = { model: station.model, prompt, idleTimeoutSeconds: station.timeoutMs / 1000, signal };
     const { stdout, sessionId } = await timed(station.name, () =>
       resume === undefined ? box.run(agent) : box.resume({ ...agent, sessionId: resume }));
