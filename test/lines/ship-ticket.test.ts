@@ -16,7 +16,7 @@ import type { Finding, ReviewEnd, ReviewResult } from "../../src/stations/review
 import { TRIAGE_HEADER } from "../../src/stations/triage.ts";
 import type { WorkResult } from "../../src/stations/work.ts";
 import {
-  CI_NOTE, FAILED, HEADLINE, LINK, LIVE, PR_SETTING, REPLY_TAKEN, REQUEST_TAKEN, REVIEW_SAID, SAFE, resultEvidence, TAKE_ALL, TRIAGED_IMPLEMENTING, WORKFLOW_NOTE,
+  CI_NOTE, FAILED, HEADLINE, LINK, LIVE, PR_SETTING, RAN, REPLY_TAKEN, REQUEST_TAKEN, REVIEW_SAID, SAFE, resultEvidence, TAKE_ALL, TRIAGED_IMPLEMENTING, WORKFLOW_NOTE,
   WORKFLOW_NOTE_TOO_LARGE, closing, decideBody, failure, handOff, reviewOpenNote, reviewStep, stillWorking,
 } from "../../src/voice.ts";
 
@@ -65,7 +65,7 @@ function world() {
     calls, activities, saved, timers,
     plans: [] as PlanStep[][],
     summaries: [] as string[],
-    actions: [] as { action: string; parameter: string; ephemeral?: boolean; at: number }[],
+    actions: [] as { action: string; parameter: string; result?: string; ephemeral?: boolean; at: number }[],
     links: [] as string[],
     time: T0,
     newCommits: 1,
@@ -399,7 +399,7 @@ test("build and flag: the review result, then I decided entries in the plan, the
   ]);
   assert.deepEqual(t.w.comments, [renderLedger([decided, flagged], "Brief.")]);
   assert.deepEqual(t.w.edits, []);
-  assert.equal(t.last().body, `PR is up: ${PR_URL}\n\n- I decided: Kept the old name. Callers use it\n\nSummary.`);
+  assert.equal(t.last().body, `Summary.\n\n- I decided: Kept the old name\n\nReady for review: ${PR_URL}`);
   // The PR writer gets every decision, so the PR flags them too.
   assert.ok(t.w.prInput!.prompt.includes("- I decided: Kept the old name. Callers use it"));
 });
@@ -1003,6 +1003,25 @@ test("done: review, PR writer, push, PR, ledger, In Review, hand-off with the PR
   assert.deepEqual(t.w.comments, [renderLedger([], "Brief.")]);
   assert.deepEqual(t.w.links, [`${LINK.run} ${RUN_URL}`, `${LINK.pr} ${PR_URL}`]);
   fixedLogs(t);
+});
+
+test("done: each check is a permanent Ran row with its result, posted before the hand-off", async () => {
+  const t = world();
+  t.w.agent = async () => ({ ...DONE, checks: [{ command: "npm test", result: "41 passed" }, { command: "npm run typecheck", result: "clean" }] });
+  let rowsAtHandOff = -1;
+  const post = t.deps.linear.postActivity;
+  t.deps.linear.postActivity = async (s, a) => {
+    if (a.type === "response") rowsAtHandOff = t.w.actions.filter((x) => !x.ephemeral).length;
+    return post(s, a);
+  };
+  assert.equal(await t.run(), "done");
+  assert.equal(rowsAtHandOff, 2);
+  const rows = t.w.actions.filter((a) => !a.ephemeral);
+  assert.deepEqual(rows.map(({ at: _, ...a }) => a), [
+    { action: RAN, parameter: "npm test", result: "41 passed" },
+    { action: RAN, parameter: "npm run typecheck", result: "clean" },
+  ]);
+  assert.equal(t.last().body, HANDED_OFF);
 });
 
 test("done with no In Review state: no state change", async () => {

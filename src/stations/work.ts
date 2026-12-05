@@ -14,6 +14,8 @@ export const REPLY_TIMEOUT_MS = 60 * 60_000;
 
 // The cumulative list across rounds; prompts/work.md states this cap.
 export const DECISIONS_MAX = 12;
+// The hand-off's own text; prompts/work.md states this cap.
+export const SUMMARY_MAX = 300;
 const text = z.string().min(1);
 // Only the person's decisions are ever open: one of mine is a call already made.
 const decisions = z.array(decisionSchema.transform((d) => (d.by === "me" ? { ...d, open: false } : d))).max(DECISIONS_MAX).default([]);
@@ -29,7 +31,7 @@ export const workSchema = z.discriminatedUnion("status", [
   }),
   z.object({ status: z.literal("ask"), lead: text, brief: text, decisions })
     .refine((r) => { const n = openOnes(r.decisions).length; return n >= 1 && n <= 5; }),
-  z.object({ status: z.literal("done"), headline, summary: text, checks: z.array(checkSchema).default([]), brief: text, decisions }),
+  z.object({ status: z.literal("done"), headline, summary: text.max(SUMMARY_MAX), checks: z.array(checkSchema).default([]), brief: text, decisions }),
 ]);
 export type WorkResult = z.infer<typeof workSchema>;
 

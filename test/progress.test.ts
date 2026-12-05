@@ -4,7 +4,7 @@ import type { Activity, PlanStep } from "../src/agent-session.ts";
 import { redactor } from "../src/diagnostics.ts";
 import { CHECK_IN_AFTER_MS, LIVE_EVERY_MS, PARAMETER_MAX, createProgress, describe, toolUse } from "../src/progress.ts";
 import { describeError } from "../src/safe-error.ts";
-import { LIVE, stillWorking } from "../src/voice.ts";
+import { LIVE, RAN, stillWorking } from "../src/voice.ts";
 
 const CLAUDE_TOKEN = "sk-ant-oat01-CLAUDETOKEN";
 const assistant = (...content: object[]) => JSON.stringify({ type: "assistant", message: { content } });
@@ -15,7 +15,7 @@ function world(o: { fail?: boolean; prefix?: string } = {}) {
   const w = {
     time: 0,
     activities: [] as Activity[],
-    actions: [] as { action: string; parameter: string; ephemeral?: boolean; at: number }[],
+    actions: [] as { action: string; parameter: string; result?: string; ephemeral?: boolean; at: number }[],
     plans: [] as PlanStep[][],
     summaries: [] as string[],
     links: [] as string[],
@@ -299,4 +299,20 @@ test("without followTodos, TodoWrite changes nothing", async () => {
   await advance(1_000);
   assert.deepEqual(w.plans, []);
   assert.deepEqual(w.summaries, []);
+});
+
+test("ran posts each check as a permanent row with its result, redacted, in order", async () => {
+  const { w, p } = world();
+  await p.ran([{ command: `npm test ${CLAUDE_TOKEN}`, result: "41 passed" }, { command: "npm run\ntypecheck", result: `clean ${CLAUDE_TOKEN}` }]);
+  assert.deepEqual(w.actions.map(({ at: _, ...a }) => a), [
+    { action: RAN, parameter: "npm test [redacted]", result: "41 passed" },
+    { action: RAN, parameter: "npm run typecheck", result: "clean [redacted]" },
+  ]);
+});
+
+test("ran: a failed post is logged by step name and the rest still go", async () => {
+  const { w, p } = world({ fail: true });
+  await p.ran([{ command: "npm test", result: "41 passed" }]);
+  p.report();
+  assert.deepEqual(w.logs, ["posting a check failed: Error"]);
 });

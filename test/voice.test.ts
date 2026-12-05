@@ -31,6 +31,7 @@ const samples: Record<string, () => string[]> = {
   SPEC_PLAN: () => [voice.SPEC_PLAN.plan(1), voice.SPEC_PLAN.build(2), voice.SPEC_PLAN.merge(3), voice.SPEC_PLAN.pr],
   LINK: () => Object.values(voice.LINK),
   LIVE: () => Object.values(voice.LIVE),
+  RAN: () => [voice.RAN],
   resultEvidence: () => [voice.resultEvidence("triage", true), voice.resultEvidence("implement", false)],
   SPEC_STARTED: () => [voice.SPEC_STARTED],
   building: () => [voice.building([a, b])],
@@ -120,11 +121,11 @@ test("closing: stopped is a response, failed an error", () => {
   assert.deepEqual(outcomes.map((o) => voice.closing(o, { note: "", runUrl: run }).type), ["response", "error"]);
 });
 
-test("the hand-off is the PR, my decisions, the summary, the open findings, then the CI note", () => {
-  assert.equal(voice.handOff("Fixed it.", { open: 0, prUrl: pr, ciNote: "" }), `PR is up: ${pr}\n\nFixed it.`);
+test("the hand-off leads with the summary, lists my decisions without reasons, and ends with the PR to review", () => {
+  assert.equal(voice.handOff("Fixed it.", { open: 0, prUrl: pr, ciNote: "" }), `Fixed it.\n\nReady for review: ${pr}`);
   assert.equal(
     voice.handOff("Fixed it.", { decided: [{ text: "Kept the old name.", why: "Callers use it" }, { text: "B", why: "C" }], open: 1, prUrl: pr, ciNote: voice.CI_NOTE }),
-    `PR is up: ${pr}\n\n- I decided: Kept the old name. Callers use it\n- I decided: B. C\n\nFixed it.\n\n${voice.reviewOpenNote(1)}\n\n${voice.CI_NOTE}`,
+    `Fixed it.\n\n- I decided: Kept the old name\n- I decided: B\n\n${voice.reviewOpenNote(1)}\n\n${voice.CI_NOTE}\n\nReady for review: ${pr}`,
   );
 });
 

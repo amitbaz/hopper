@@ -421,6 +421,7 @@ export async function shipTicket(
     if (stopped || drop) await removeDelegate();
     if (outcome?.kind === "done") {
       const decided = done!.decisions.filter((d) => d.by === "me");
+      await progress.ran(built!.checks);
       say = { type: "response", body: handOff(done!.summary, { decided, open: built!.review.open.length, prUrl, ciNote }) };
     } else if (outcome) say = closing(outcome, { note, runUrl: deps.runUrl });
     // Every closing post can carry agent text (an answer, a summary, a workflow patch), so all are redacted here.
