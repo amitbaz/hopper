@@ -78,7 +78,7 @@ When finished, end your final message with exactly one of these inside <result> 
 
 A person reads every field but `brief` in Linear. Keep to these budgets:
 - `headline`: at most 60 characters. A short phrase on where the work stands; a fixed prefix such as "PR ready:" is added for you, so don't repeat it or the ticket title.
-- `summary`: the hand-off, at most 3 short paragraphs with no headings. The first line is one plain sentence on what changed on the whole branch. Name each `by: "me"` decision in one line, and put anything you didn't check on its own line.
+- `summary`: the hand-off, at most 3 short paragraphs with no headings. The first line is one plain sentence on what changed on the whole branch. Each `by: "me"` decision is listed above it for you as an "I decided" line, so don't repeat them. Put anything you didn't check on its own line.
 - `checks`: every check you ran at the end, in order, each with its exact command and its result in a few words. Add each test that failed before your change and passes now as its own entry, with the result `<test name>: failed before, passes now`.
 - `lead`: one line on what is waiting on the person. The numbered decisions and the reply rule are added for you.
 - Each decision's `text` is one line: the decision, or your pick for an open one. `why` is one short reason. `where`, when there is one, says where it is recorded: a repo document or the PR.

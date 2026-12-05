@@ -15,7 +15,7 @@ test("renderLedger matches the fixed shape", () => {
   assert.equal(
     renderLedger([you, me, open], "The brief."),
     "*Decisions*\n\n- You decided: Use a queue. It survives restarts\n- I decided: Skip auth. It's internal (src/a.ts:3)\n" +
-      "- Open: Name the flag. Two names fit\n\n+++ Brief\nThe brief.\n+++",
+      "- You decide: Name the flag. Two names fit\n\n+++ Brief\nThe brief.\n+++",
   );
   assert.equal(renderLedger([], "B"), "*Decisions*\n\nNo decisions yet.\n\n+++ Brief\nB\n+++");
   assert.ok(renderLedger([{ ...you, text: "Use a queue." }], "B").includes("- You decided: Use a queue. It survives"));
@@ -80,4 +80,12 @@ test("planEntries: statuses, words and the 120-character cut", () => {
   const [long] = planEntries([{ ...you, text: "x".repeat(200) }]);
   assert.equal(long!.content.length, STEP_MAX);
   assert.ok(long!.content.endsWith("…"));
+});
+
+test("planEntries: at most 5 on the card, open ones kept, then the newest settled ones, in order", () => {
+  const settled = (n: number): Decision => ({ ...me, text: `Mine ${n}` });
+  const open2: Decision = { ...open, text: "Second" };
+  assert.deepEqual(planEntries([settled(1), open, settled(2), settled(3), settled(4), open2, settled(5)]).map((e) => e.content), [
+    "You decide: Name the flag", "I decided: Mine 3", "I decided: Mine 4", "You decide: Second", "I decided: Mine 5",
+  ]);
 });

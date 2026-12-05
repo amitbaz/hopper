@@ -386,20 +386,22 @@ test("card freshness: a taken reply leaves the round's decisions pending until t
   ]);
 });
 
-test("build and flag: I decided entries in the plan, the ledger comment written once, the hand-off names the calls", async () => {
+test("build and flag: the review result, then I decided entries in the plan, the ledger comment written once, the hand-off leads with the calls", async () => {
   const t = world();
   const flagged: Decision = { by: "me", open: false, text: "Kept the old name", why: "Callers use it" };
-  const summary = "Added shout().\n\nI decided: kept the old name, because callers use it.";
-  t.w.agent = async () => ({ ...DONE, summary, decisions: [flagged] });
+  const decided: Decision = { by: "you", open: false, text: "Poll from the job", why: "Nothing to set up" };
+  t.w.agent = async () => ({ ...DONE, decisions: [decided, flagged] });
   assert.equal(await t.run(), "done");
   assert.deepEqual(t.w.plans.at(-1), [
-    { content: "I decided: Kept the old name", status: "completed" },
     { content: reviewStep(APPROVED), status: "completed" },
+    { content: "You decided: Poll from the job", status: "completed" },
+    { content: "I decided: Kept the old name", status: "completed" },
   ]);
-  assert.deepEqual(t.w.comments, [renderLedger([flagged], "Brief.")]);
+  assert.deepEqual(t.w.comments, [renderLedger([decided, flagged], "Brief.")]);
   assert.deepEqual(t.w.edits, []);
-  assert.equal(t.last().body, handOff(summary, { open: 0, prUrl: PR_URL, ciNote: "" }));
-  assert.ok(t.last().body.includes("I decided: kept the old name"));
+  assert.equal(t.last().body, `PR is up: ${PR_URL}\n\n- I decided: Kept the old name. Callers use it\n\nSummary.`);
+  // The PR writer gets every decision, so the PR flags them too.
+  assert.ok(t.w.prInput!.prompt.includes("- I decided: Kept the old name. Callers use it"));
 });
 
 test("ask, reply within the linger: one elicitation with Take all my picks, REPLY_TAKEN, resume with the reply, then done", async () => {

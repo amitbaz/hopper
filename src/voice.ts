@@ -94,6 +94,7 @@ export const mergedNext = (done: Ref[], next: Ref[]) =>
 // Closing
 
 const prLine = (prUrl: string) => (prUrl ? `Pull request to review: ${prUrl}` : "");
+const prUp = (prUrl: string) => (prUrl ? `PR is up: ${prUrl}` : "");
 
 // What happened, what is safe, the next step, and the run link last.
 export const failure = (reason: string, runUrl: string, note = "") =>
@@ -106,9 +107,16 @@ export function closing(outcome: { kind: "stopped" } | { kind: "failed"; reason:
     : { type: "error", body: failure(outcome.reason, o.runUrl, o.note) };
 }
 
-// The hand-off: the agent's summary, open review findings, the PR, and the CI note.
-export const handOff = (summary: string, o: { open: number; prUrl: string; ciNote: string }) =>
-  paragraphs(summary, o.open > 0 ? reviewOpenNote(o.open) : "", prLine(o.prUrl), o.ciNote);
+// The hand-off: the PR, then one line per decision I made that would have been the person's, the agent's summary,
+// open review findings, and the CI note.
+export const handOff = (
+  summary: string, o: { decided?: { text: string; why: string }[]; open: number; prUrl: string; ciNote: string },
+) =>
+  paragraphs(
+    prUp(o.prUrl),
+    (o.decided ?? []).map((d) => `- ${DECISION.mine}: ${d.text.replace(/\.$/, "")}. ${d.why}`).join("\n"),
+    summary, o.open > 0 ? reviewOpenNote(o.open) : "", o.ciNote,
+  );
 
 export const specBuilt = (merged: Ref[], prUrl: string, ciNote: string) =>
   paragraphs(`The spec is built. Merged into its branch: ${refs(merged)}.`, prLine(prUrl), ciNote);

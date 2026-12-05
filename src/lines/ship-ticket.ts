@@ -320,7 +320,8 @@ export async function shipTicket(
             return asLoopResult(fixed);
           },
         }));
-        await progress.tail([...planEntries(done.decisions), { content: reviewStep(built.review), status: "completed" }]);
+        // The review's result is a step, so it comes before the decisions, which end the card.
+        await progress.tail([{ content: reviewStep(built.review), status: "completed" }, ...planEntries(done.decisions)]);
       }
     }
   } catch (err) {
@@ -356,7 +357,8 @@ export async function shipTicket(
       // buildPrPrompt refuses a range that is not two SHAs (SafeError), since the writer types it into a shell.
       try {
         head = await git.head(branch);
-        prompt = buildPrPrompt({ range: { base, head }, work: [{ ...ticket, brief: done!.brief, summary: done!.summary }] });
+        // The brief goes with every decision, so the PR flags the ones I made.
+        prompt = buildPrPrompt({ range: { base, head }, work: [{ ...ticket, brief: renderLedger(done!.decisions, done!.brief), summary: done!.summary }] });
       } catch (err) { deps.log("the PR writer", err); return null; }
       return writePr(kit, deps, { branch, head, prompt, limitMs: Math.min(PR_TIMEOUT_MS, deadline - deps.now()) });
     });
@@ -418,7 +420,8 @@ export async function shipTicket(
     else await moveTo(state.todoStateId);
     if (stopped || drop) await removeDelegate();
     if (outcome?.kind === "done") {
-      say = { type: "response", body: handOff(done!.summary, { open: built!.review.open.length, prUrl, ciNote }) };
+      const decided = done!.decisions.filter((d) => d.by === "me");
+      say = { type: "response", body: handOff(done!.summary, { decided, open: built!.review.open.length, prUrl, ciNote }) };
     } else if (outcome) say = closing(outcome, { note, runUrl: deps.runUrl });
     // Every closing post can carry agent text (an answer, a summary, a workflow patch), so all are redacted here.
     if (say) await linear.postActivity(sessionId, { ...say, body: deps.redact(say.body) });

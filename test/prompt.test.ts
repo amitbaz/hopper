@@ -401,7 +401,7 @@ test("buildWorkPrompt with a ledger holding open decisions and the request \"Tak
   ], "Restart here: the poll goes in src/watch.ts.");
   const p = buildWorkPrompt(ticket, [{ from: "agent", body: "2 calls are yours." }], "app", { ...noWork, ledger, request: "Take all my picks" });
   assert.ok(p.includes(`LEDGER\n${ledger}\n`));
-  assert.ok(p.includes("Open: Poll from the job") && p.includes("+++ Brief\nRestart here"));
+  assert.ok(p.includes("You decide: Poll from the job") && p.includes("+++ Brief\nRestart here"));
   assert.ok(p.includes("REQUEST\nTake all my picks\n"));
   assert.ok(p.includes("--- Agent\n2 calls are yours."));
   // The rule that gives the reply its meaning is in the instructions, ahead of the data.

@@ -36,7 +36,7 @@ const samples: Record<string, () => string[]> = {
   building: () => [voice.building([a, b])],
   mergedNext: () => [voice.mergedNext([a], [b]), voice.mergedNext([], [b])],
   closing: () => outcomes.map((o) => voice.closing(o, { note: "Note.", runUrl: run }).body),
-  handOff: () => [voice.handOff("Fixed it.", { open: 0, prUrl: pr, ciNote: "" }), voice.handOff("Fixed it.", { open: 2, prUrl: pr, ciNote: voice.CI_NOTE })],
+  handOff: () => [voice.handOff("Fixed it.", { open: 0, prUrl: pr, ciNote: "" }), voice.handOff("Fixed it.", { decided: [{ text: "Kept it", why: "Callers use it" }], open: 2, prUrl: pr, ciNote: voice.CI_NOTE })],
   utcTime: () => [voice.utcTime(Date.parse("2026-12-01T15:10:42Z"))],
   failure: () => [voice.failure("It broke.", run), voice.failure("It broke.", run, "Nothing was merged.")],
   specBuilt: () => [voice.specBuilt([a, b], pr, ""), voice.specBuilt([a], pr, voice.CI_NOTE)],
@@ -120,10 +120,12 @@ test("closing: stopped is a response, failed an error", () => {
   assert.deepEqual(outcomes.map((o) => voice.closing(o, { note: "", runUrl: run }).type), ["response", "error"]);
 });
 
-test("the hand-off is the summary, the open findings, the PR, then the CI note", () => {
-  assert.equal(voice.handOff("Fixed it.", { open: 0, prUrl: pr, ciNote: "" }), `Fixed it.\n\nPull request to review: ${pr}`);
-  assert.equal(voice.handOff("Fixed it.", { open: 1, prUrl: pr, ciNote: voice.CI_NOTE }),
-    `Fixed it.\n\n${voice.reviewOpenNote(1)}\n\nPull request to review: ${pr}\n\n${voice.CI_NOTE}`);
+test("the hand-off is the PR, my decisions, the summary, the open findings, then the CI note", () => {
+  assert.equal(voice.handOff("Fixed it.", { open: 0, prUrl: pr, ciNote: "" }), `PR is up: ${pr}\n\nFixed it.`);
+  assert.equal(
+    voice.handOff("Fixed it.", { decided: [{ text: "Kept the old name.", why: "Callers use it" }, { text: "B", why: "C" }], open: 1, prUrl: pr, ciNote: voice.CI_NOTE }),
+    `PR is up: ${pr}\n\n- I decided: Kept the old name. Callers use it\n- I decided: B. C\n\nFixed it.\n\n${voice.reviewOpenNote(1)}\n\n${voice.CI_NOTE}`,
+  );
 });
 
 test("utcTime writes HH:MM UTC", () => {
