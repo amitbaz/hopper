@@ -17,7 +17,7 @@ export const decisionSchema = z.object({
 export type Decision = z.infer<typeof decisionSchema>;
 
 const line = (d: Decision) => {
-  const label = d.open ? "Open" : d.by === "you" ? DECISION.yours : DECISION.mine;
+  const label = d.open ? DECISION.open : d.by === "you" ? DECISION.yours : DECISION.mine;
   return `- ${label}: ${d.text.replace(/\.$/, "")}. ${d.why}${d.where ? ` (${d.where})` : ""}`;
 };
 
@@ -47,10 +47,17 @@ export async function writeLedger(
 
 export const cut = (s: string, max = STEP_MAX) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
-// The session's plan: the open decisions to make, then the ones already made.
+// The card shows at most this many decisions; the ledger keeps them all.
+export const CARD_DECISIONS_MAX = 5;
+
+// The session's plan: the decisions, in order, the first open one in progress. Past the cap, every open decision
+// stays and the newest settled ones fill the rest.
 export function planEntries(decisions: Decision[]): PlanStep[] {
+  const room = Math.max(0, CARD_DECISIONS_MAX - decisions.filter((d) => d.open).length);
+  const settled = decisions.filter((d) => !d.open);
+  const shown = new Set([...decisions.filter((d) => d.open), ...(room ? settled.slice(-room) : [])]);
   let first = true;
-  return decisions.map((d): PlanStep => {
+  return decisions.filter((d) => shown.has(d)).map((d): PlanStep => {
     if (d.by === "me") return { content: cut(`${DECISION.mine}: ${d.text}`), status: "completed" };
     if (!d.open) return { content: cut(`${DECISION.yours}: ${d.text}`), status: "completed" };
     const status = first ? "inProgress" : "pending";

@@ -291,6 +291,7 @@ A ticket runs one Claude session (`src/stations/work.ts`) that asks, builds and 
 | Discuss mode on a real ticket: an answer in the thread, no commits, and the ticket's state untouched | **not tested** |
 | A job clears the last job's checklist | **fixed**: Linear rejects an empty `plan` (it takes 1 to 100 entries), so the first e2e runs logged "updating the checklist failed"; an empty checklist is now sent as `null` |
 | A delegated ticket in a team that sends new tickets to Triage | **known, by design**: with no words from the person it is only triaged. The e2e suite creates its tickets in Backlog for that reason |
+| The job card and hand-off match the session-first spec (BAZ-192): the review's result before the decisions, at most 5 decisions on the card, and a hand-off that leads with the PR and the `I decided` lines | **not tested**: unit tests only. The pull request and run links still show in the order they were added (Run, then Pull request); the spec sketches Pull request first, and how Linear orders them is unchecked |
 | A mention's words reach REQUEST: "@Hopper triage this" starts a `created` session whose `agentSession.comment` is the mention, and the job reads it as the request | **not tested** |
 
 ## Branch names in the checkout log
