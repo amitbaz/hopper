@@ -317,7 +317,7 @@ Links on `uploads.linear.app` answer 401 without a token, so an agent could not 
 
 ## The saved session (BAZ-195)
 
-A ticket's working Claude session is kept between jobs, sealed (AES-256-GCM, key from the Linear client secret) on `refs/factory/sessions/<issueId>` in the target repo, so a reply after a job ended continues the same conversation without a lingering runner. The setup action now keeps npm's download cache between jobs and skips apt when the runner already has `bwrap`. Unit tests cover the sealing, the store against a local bare remote, the sandbox's export and restore with a real shell, and the line's load, resume, fallback and save with fakes. I'm an agent and had no access to GitHub or Linear while building this, so every check below is unverified.
+A ticket's working Claude session is kept between jobs, sealed (AES-256-GCM, key from the Linear client secret) on `refs/factory/sessions/<issueId>` in the target repo, so a reply after a job ended continues the same conversation without a lingering runner. A reply still waits for a new job to start, so this does not make replies instant; that is left for a later ticket. The setup action now keeps npm's download cache between jobs and skips apt when the runner already has `bwrap`. Unit tests cover the sealing, the store against a local bare remote, the sandbox's export and restore with a real shell, and the line's load, resume, fallback and save with fakes. I'm an agent and had no access to GitHub or Linear while building this, so every check below is unverified.
 
 | Check | Result |
 |---|---|
