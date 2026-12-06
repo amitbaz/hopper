@@ -20,6 +20,7 @@ import { muted, quietOnShutdown } from "./mute.ts";
 import { createProgress } from "./progress.ts";
 import { setupCommand, sh } from "./prompt.ts";
 import { describeError, SafeError } from "./safe-error.ts";
+import { createSessionStore } from "./saved-session.ts";
 import { createJobSandbox, stationsIn, withSandbox, type Box } from "./sandbox.ts";
 import { assistantText, sessionIdOf } from "./stream.ts";
 
@@ -180,6 +181,18 @@ async function main() {
   // Linear's upload links answer 401 without the app's token, so the host copies the files in; the token stays here.
   const attach = createAttachments({ upload: gql.upload, log });
   const jobSandbox = createJobSandbox({ open: openSandbox, now: Date.now, log, evidence: diagnostics.evidence, attach });
+  // A ticket's working session, kept sealed in the target repo between jobs. The key comes from the Linear client
+  // secret, which only this host holds; the transcript is read out of the sandbox before it closes.
+  const store = createSessionStore({
+    tempDir: env.RUNNER_TEMP, repo: env.GITHUB_REPOSITORY, serverUrl: env.GITHUB_SERVER_URL, token: ghToken, secret: linearClientSecret,
+  });
+  const sessions = {
+    load: store.load,
+    async save(issueId: string, s: { sessionId: string; branch: string; readUntil: string }) {
+      const t = await jobSandbox.exportSession(s.sessionId);
+      if (t) await store.save(issueId, { ...s, ...t });
+    },
+  };
 
   const deps: ForemanDeps = {
     linear,
@@ -204,6 +217,7 @@ async function main() {
     defaultBranch: env.DEFAULT_BRANCH,
     redact,
     lingerMs: lingerMinutes(process.env.FACTORY_LINGER_MINUTES) * 60_000,
+    sessions,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   };
 

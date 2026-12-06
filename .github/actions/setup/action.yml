@@ -25,9 +25,13 @@ runs:
         fi
 
     # The factory's own scripts always run on this Node, whatever Node the target pins below.
+    # npm's download cache is kept between jobs, so a reply's job installs the factory and Claude Code faster.
+    # It holds the host's ~/.npm only: the sandbox has a home of its own, so the target's install never writes it.
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: 24
+        cache: npm
+        cache-dependency-path: factory/package-lock.json
 
     - name: Record the factory's Node
       shell: bash
@@ -50,9 +54,11 @@ runs:
       with:
         node-version-file: target/.nvmrc
 
+    # Skips apt, its slowest step, when the runner image already has bwrap.
     - name: Install bubblewrap
       shell: bash
       run: |
+        if command -v bwrap >/dev/null; then exit 0; fi
         sudo apt-get update
         sudo apt-get install -y bubblewrap
 

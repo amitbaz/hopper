@@ -8,7 +8,8 @@ import { alreadyTaken } from "../../src/lines/linger.ts";
 import { shipTicket, type ShipTicketDeps } from "../../src/lines/ship-ticket.ts";
 import { createDiagnostics } from "../../src/diagnostics.ts";
 import { createProgress } from "../../src/progress.ts";
-import { buildFixPrompt } from "../../src/prompt.ts";
+import { buildFixPrompt, buildReplyPrompt } from "../../src/prompt.ts";
+import type { SavedSession } from "../../src/saved-session.ts";
 import { describeError } from "../../src/safe-error.ts";
 import { createJobSandbox, stationsIn, withSandbox, type Box } from "../../src/sandbox.ts";
 import type { PrText } from "../../src/pr-body.ts";
@@ -77,7 +78,7 @@ function world() {
     left: false,
     fail: new Set<string>(),
     agentSignal: undefined as AbortSignal | undefined,
-    workInputs: [] as { branch: string; prompt: string; resume?: string }[],
+    workInputs: [] as { branch: string; prompt: string; resume?: string; restore?: { dir: string; transcript: string } }[],
     prInput: undefined as { branch: string; prompt: string } | undefined,
     prArgs: [] as { title: string; body: string }[],
     head: HEAD_SHA,
@@ -178,9 +179,9 @@ function world() {
       },
       update: async (n, a, token) => { w.tokens.push(token); w.prArgs.push(a); hit("update", `update:${n}`); assert.match(a.body, /Closes ABC-1$/); return PR_URL; },
     },
-    runWork: async ({ signal, resume, ...input }) => {
+    runWork: async ({ signal, resume, restore, ...input }) => {
       w.agentSignal = signal;
-      w.workInputs.push(resume === undefined ? input : { ...input, resume });
+      w.workInputs.push(resume === undefined ? input : restore === undefined ? { ...input, resume } : { ...input, resume, restore });
       hit("work", resume === undefined ? "work" : "resume");
       return { result: await w.agent({ prompt: input.prompt, resume }), sessionId: w.sessionOut };
     },
@@ -225,7 +226,8 @@ const replyOnce = (t: World, body: string) => () => {
 };
 const STEPS = new Set(["::group::Work", "::group::Review", "::group::Pull request", "::endgroup::", "running the agent",
   "running the reviewer", "no time for the review", "no time for a fix round", "running a fix round", "running the PR writer",
-  "the PR writer moved the branch", "the run", "pushing", "opening the pull request"]);
+  "the PR writer moved the branch", "the run", "pushing", "opening the pull request", "resuming the saved session",
+  "reading the saved session", "saving the session"]);
 const fixedLogs = (t: World) => { for (const l of t.logs) assert.ok(STEPS.has(l), `unexpected log: ${l}`); };
 
 // --- starting ---
@@ -1787,4 +1789,117 @@ test("progress: every progress call failing never changes the run, and logs fixe
   for (const l of t.logs) assert.doesNotMatch(l, /secret/);
   for (const step of ["setting the summary", "updating the checklist", "posting the live line", "posting a check-in", "adding a link"])
     assert.ok(t.logs.includes(step), step);
+});
+
+// --- a session kept between jobs ---
+
+const KEPT = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+const kept = (more: Partial<SavedSession> = {}): SavedSession => ({
+  sessionId: KEPT, branch: BRANCH, dir: "-wt", readUntil: "2026-12-01T09:00:00.000Z", transcript: "{}\n", ...more,
+});
+// A store holding `saved`, recording what the job loads and saves.
+const keep = (t: World, saved: SavedSession | null, o: { loadFails?: boolean; saveFails?: boolean } = {}) => {
+  const log = { loads: [] as string[], saves: [] as { issueId: string; s: { sessionId: string; branch: string; readUntil: string } }[] };
+  t.deps.sessions = {
+    load: async (issueId) => { log.loads.push(issueId); if (o.loadFails) throw new Error("secret detail"); return saved; },
+    save: async (issueId, s) => { if (o.saveFails) throw new Error("secret detail"); log.saves.push({ issueId, s }); },
+  };
+  return log;
+};
+const replied = (t: World, body: string, at = payload.requestedAt) => t.w.session.messages.push({ from: "person", body, at });
+
+test("a reply after the job ended resumes the saved session with only the messages it has not read", async () => {
+  const t = world();
+  const store = keep(t, kept());
+  t.w.session.messages = [
+    { from: "person", body: "read already", at: "2026-12-01T08:59:00.000Z" },
+    { from: "agent", body: "Answered.", at: "2026-12-01T09:00:00.000Z" },
+    { from: "person", body: "sent while it ended", at: "2026-12-01T09:30:00.000Z" },
+  ];
+  replied(t, "now change the colour");
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(store.loads, [payload.issueId]);
+  assert.deepEqual(t.w.workInputs[0], {
+    branch: BRANCH, prompt: buildReplyPrompt("sent while it ended\n\nnow change the colour"), resume: KEPT, restore: { dir: "-wt", transcript: "{}\n" },
+  });
+  assert.ok(t.calls.includes("resume") && !t.calls.includes("work"));
+  fixedLogs(t);
+});
+
+test("the job saves its working session at the end, with the newest message it read", async () => {
+  const t = world();
+  const store = keep(t, null);
+  replied(t, "build it");
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(store.saves, [{ issueId: payload.issueId, s: { sessionId: SESSION, branch: BRANCH, readUntil: payload.requestedAt } }]);
+  // The fresh session ran, since nothing was saved.
+  assert.equal(t.w.workInputs[0].resume, undefined);
+});
+
+test("an answer and an ask that times out are saved too, so a later reply continues them", async () => {
+  for (const result of [{ status: "answer", answer: "Two options.", decisions: [] } as WorkResult, ASK]) {
+    const t = world();
+    const store = keep(t, null);
+    t.deps.lingerMs = 0;
+    replied(t, "what do you think?");
+    t.w.agent = async () => result;
+    await t.run();
+    assert.equal(store.saves.length, 1, result.status);
+  }
+});
+
+test("a delegation with no message, a session on another branch, or nothing unread starts a fresh session", async () => {
+  const cases: [string, (t: World) => void][] = [
+    ["delegation", () => {}],
+    ["another branch", (t) => replied(t, "go")],
+    ["nothing unread", (t) => replied(t, "go")],
+  ];
+  for (const [name, setup] of cases) {
+    const t = world();
+    keep(t, name === "another branch" ? kept({ branch: "amy/other" }) : name === "nothing unread" ? kept({ readUntil: payload.requestedAt }) : kept());
+    setup(t);
+    assert.equal(await t.run(), "done", name);
+    assert.equal(t.w.workInputs.length, 1, name);
+    assert.equal(t.w.workInputs[0].resume, undefined, name);
+  }
+});
+
+test("a saved session that fails to load or resume falls back to a fresh session from the ledger", async () => {
+  const t1 = world();
+  keep(t1, kept(), { loadFails: true });
+  replied(t1, "go");
+  assert.equal(await t1.run(), "done");
+  assert.deepEqual(t1.w.workInputs.map((i) => i.resume), [undefined]);
+  assert.ok(t1.logs.includes("reading the saved session"));
+
+  const t2 = world();
+  keep(t2, kept());
+  replied(t2, "go");
+  t2.w.agent = async (a) => { if (a.resume) throw new Error("secret detail"); return DONE; };
+  assert.equal(await t2.run(), "done");
+  assert.deepEqual(t2.w.workInputs.map((i) => i.resume), [KEPT, undefined]);
+  assert.ok(t2.w.workInputs[1].prompt.includes("REQUEST\ngo"));
+  fixedLogs(t2);
+});
+
+test("a stop during the saved session's resume starts no fresh session", async () => {
+  const t = world();
+  keep(t, kept());
+  replied(t, "go");
+  t.w.agent = async () => { t.w.session.stopRequestedAt = new Date(t.w.time).toISOString(); return t.untilAborted(2 * MIN); };
+  assert.equal(await t.run(), "stopped");
+  assert.deepEqual(t.w.workInputs.map((i) => i.resume), [KEPT]);
+});
+
+test("saving the session is best effort; no session id, nothing saved", async () => {
+  const t1 = world();
+  keep(t1, null, { saveFails: true });
+  assert.equal(await t1.run(), "done");
+  assert.ok(t1.logs.includes("saving the session"));
+
+  const t2 = world();
+  const store = keep(t2, null);
+  t2.w.sessionOut = null;
+  assert.equal(await t2.run(), "done");
+  assert.deepEqual(store.saves, []);
 });

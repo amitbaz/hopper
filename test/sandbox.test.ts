@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -50,10 +50,10 @@ function world(r = repo()) {
       w.resumes.push({ model: o.model, sessionId: o.sessionId, prompt: o.prompt, idleTimeoutSeconds: o.idleTimeoutSeconds });
       return { stdout: await w.agent(w.runs.length + w.resumes.length), sessionId: o.sessionId };
     },
-    exec: async (command) => {
+    exec: async (command, stdin) => {
       w.execs.push(command);
       try {
-        const stdout = execFileSync("sh", ["-c", command], { cwd: r.wt, env: { PATH: process.env.PATH, HOME: r.home }, stdio: "pipe" }).toString();
+        const stdout = execFileSync("sh", ["-c", command], { cwd: r.wt, env: { PATH: process.env.PATH, HOME: r.home }, input: stdin ?? "", stdio: "pipe" }).toString();
         return { stdout, stderr: "", exitCode: 0 };
       } catch (e) { return { stdout: "", stderr: "", exitCode: (e as { status: number }).status }; }
     },
@@ -334,4 +334,60 @@ test("each station's prompt passes through attach, with the job's box, before it
   await session.session(station("work"), { branch: TICKET, prompt: "p2", signal: signal(), resume: ID });
   assert.deepEqual(sent, ["p1+files", "p2+files"]);
   assert.deepEqual(seen, [box, box]);
+});
+
+// --- a session kept between jobs ---
+
+const DIR = "-wt";
+const LINES = '{"type":"user"}\n{"type":"assistant"}\n';
+
+test("exportSession reads the working session's transcript and its project directory out of the sandbox", async () => {
+  const { w, r, session } = world();
+  w.agent = async () => {
+    mkdirSync(join(r.home, ".claude", "projects", DIR), { recursive: true });
+    writeFileSync(join(r.home, ".claude", "projects", DIR, `${ID}.jsonl`), LINES);
+    return reply(1);
+  };
+  await session.session(station("work"), { branch: TICKET, prompt: "p", signal: signal() });
+  assert.deepEqual(await session.exportSession(ID), { dir: DIR, transcript: LINES });
+});
+
+test("exportSession: nothing before the sandbox opens, after it closes, for a missing or symlinked transcript, or a bad id", async () => {
+  const { w, r, session } = world();
+  assert.equal(await session.exportSession(ID), null);
+  w.agent = async () => {
+    mkdirSync(join(r.home, ".claude", "projects", DIR), { recursive: true });
+    writeFileSync(join(r.home, "elsewhere"), "not a transcript");
+    symlinkSync(join(r.home, "elsewhere"), join(r.home, ".claude", "projects", DIR, `${ID}.jsonl`));
+    return reply(1);
+  };
+  await session.session(station("work"), { branch: TICKET, prompt: "p", signal: signal() });
+  assert.equal(await session.exportSession(ID), null);
+  assert.equal(await session.exportSession("0b5c4e2a-7d1f-4c3e-9a8b-1f2e3d4c5b6b"), null);
+  await assert.rejects(session.exportSession("$(id)"), (e) => e instanceof SafeError && e.message === "Unsafe session id");
+  await session.close();
+  assert.equal(await session.exportSession(ID), null);
+});
+
+test("session with restore writes the saved transcript into the new sandbox, then resumes it", async () => {
+  const { w, r, session } = world();
+  const path = join(r.home, ".claude", "projects", DIR, `${ID}.jsonl`);
+  w.agent = async () => {
+    assert.equal(readFileSync(path, "utf8"), LINES);
+    return reply(1);
+  };
+  assert.deepEqual(await session.session(station("work"), {
+    branch: TICKET, prompt: "reply", signal: signal(), resume: ID, restore: { dir: DIR, transcript: LINES },
+  }), { result: { n: 1 }, sessionId: ID });
+  assert.equal(w.resumes.length, 1);
+  assert.deepEqual(w.runs, []);
+});
+
+test("session with restore refuses a project directory that is not one name, before opening anything", async () => {
+  const { w, session } = world();
+  for (const dir of ["..", "a/b", "$(id)", ""])
+    await assert.rejects(session.session(station("work"), {
+      branch: TICKET, prompt: "p", signal: signal(), resume: ID, restore: { dir, transcript: LINES },
+    }), (e) => e instanceof SafeError && e.message === "Unsafe project directory");
+  assert.deepEqual(w.creates, []);
 });

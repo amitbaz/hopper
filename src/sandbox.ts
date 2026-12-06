@@ -7,6 +7,7 @@ import type { AgentInput } from "./foreman.ts";
 import { sh } from "./prompt.ts";
 import { extractResult, resultEvidence } from "./result.ts";
 import { resultSchema } from "./outcome.ts";
+import { PROJECT_DIR } from "./saved-session.ts";
 import { SafeError } from "./safe-error.ts";
 import { IMPLEMENT_MODEL, IMPLEMENT_TIMEOUT_MS } from "./stations/implement.ts";
 import { MERGE_MODEL, MERGE_TIMEOUT_MS, mergeSchema } from "./stations/merge.ts";
@@ -28,15 +29,23 @@ export type Box = {
   close(): Promise<{ preservedWorktreePath?: string }>;
 };
 
+// A session's transcript, as Claude keeps it under ~/.claude/projects/<dir>/<session id>.jsonl.
+export type Transcript = { dir: string; transcript: string };
+
 export type JobSandbox = {
   run<T>(station: Station<T>, a: AgentInput): Promise<T>;
-  // A station whose Claude session can be resumed later: with `resume`, it continues that session.
-  session<T>(station: Station<T>, a: AgentInput & { resume?: string }): Promise<{ result: T; sessionId: string | null }>;
+  // A station whose Claude session can be resumed later: with `resume`, it continues that session. With `restore`,
+  // the session comes from an earlier job: its transcript is written into this sandbox first.
+  session<T>(station: Station<T>, a: AgentInput & { resume?: string; restore?: Transcript }): Promise<{ result: T; sessionId: string | null }>;
+  // The transcript of a session this sandbox ran, for a later job; null when there is none to read.
+  exportSession(sessionId: string): Promise<Transcript | null>;
   // Never throws: a failed close is logged and leaves the job's result as it was.
   close(): Promise<void>;
 };
 
 const GIT = "git -c core.hooksPath=/dev/null";
+// A project directory under the sandbox's ~/.claude/projects, checked against PROJECT_DIR by the caller.
+const projectDir = (dir: string) => `"$HOME/.claude/projects/"${sh(dir)}`;
 // A resumed id reaches a shell command in main.ts.
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Agent config an earlier station could have written, so it cannot reach the next one: the home's settings,
@@ -78,7 +87,7 @@ export function createJobSandbox(o: {
     if (head.exitCode !== 0 || head.stdout.trim() !== branch) throw new SafeError("the sandbox is not on the station's branch");
   }
 
-  async function go<T>(station: Station<T>, { branch, prompt, signal, resume }: AgentInput & { resume?: string }) {
+  async function go<T>(station: Station<T>, { branch, prompt, signal, resume, restore }: AgentInput & { resume?: string; restore?: Transcript }) {
     signal.throwIfAborted();
     if (closed) throw new SafeError("the sandbox is closed");
     let box: Box;
@@ -89,6 +98,10 @@ export function createJobSandbox(o: {
     } else {
       box = await opened;
       await timed("switching stations", () => switchTo(box, branch));
+    }
+    if (restore) {
+      const r = await box.exec(`mkdir -p ${projectDir(restore.dir)} && cat > ${projectDir(restore.dir)}/${sh(`${resume}.jsonl`)}`, restore.transcript);
+      if (r.exitCode !== 0) throw new SafeError("the saved session could not be restored");
     }
     if (o.attach) prompt = await o.attach(box, prompt);
     const agent = { model: station.model, prompt, idleTimeoutSeconds: station.timeoutMs / 1000, signal };
@@ -106,7 +119,22 @@ export function createJobSandbox(o: {
     run: async (station, { branch, prompt, signal }) => (await go(station, { branch, prompt, signal })).result,
     async session(station, a) {
       if (a.resume !== undefined && !SESSION_ID.test(a.resume)) throw new SafeError("Unsafe session id");
+      if (a.restore && (a.resume === undefined || !PROJECT_DIR.test(a.restore.dir) || /^\.+$/.test(a.restore.dir))) {
+        throw new SafeError("Unsafe project directory");
+      }
       return go(station, a);
+    },
+    // Read inside the sandbox, so a symlink can only point at what the sandbox already sees, and find skips one anyway.
+    async exportSession(sessionId) {
+      if (!SESSION_ID.test(sessionId)) throw new SafeError("Unsafe session id");
+      if (closed || !opened) return null;
+      let box: Box;
+      try { box = await opened; } catch { return null; }
+      const found = await box.exec(`find "$HOME/.claude/projects" -mindepth 2 -maxdepth 2 -type f -name ${sh(`${sessionId}.jsonl`)}`);
+      const dir = found.exitCode === 0 ? found.stdout.split("\n")[0].trim().split("/").at(-2) : undefined;
+      if (!dir || !PROJECT_DIR.test(dir) || /^\.+$/.test(dir)) return null;
+      const read = await box.exec(`cat -- ${projectDir(dir)}/${sh(`${sessionId}.jsonl`)}`);
+      return read.exitCode === 0 && read.stdout !== "" ? { dir, transcript: read.stdout } : null;
     },
     async close() {
       if (closed) return;
@@ -135,7 +163,7 @@ export const stationsIn = (sandbox: Pick<JobSandbox, "run" | "session">) => {
     runMerge: bind({ name: "merge", model: MERGE_MODEL, schema: mergeSchema, timeoutMs: MERGE_TIMEOUT_MS }),
     runReview: bind({ name: "review", model: REVIEW_MODEL, schema: reviewSchema, timeoutMs: REVIEW_TIMEOUT_MS }),
     runPr: bind({ name: "pr", model: PR_MODEL, schema: prTextSchema, timeoutMs: PR_TIMEOUT_MS }),
-    runWork: (a: AgentInput & { resume?: string }) => sandbox.session(WORK_STATION, a),
+    runWork: (a: AgentInput & { resume?: string; restore?: Transcript }) => sandbox.session(WORK_STATION, a),
   };
 };
 

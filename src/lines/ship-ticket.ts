@@ -14,7 +14,11 @@ import { SafeError } from "../safe-error.ts";
 import { countWork } from "../stations/implement.ts";
 import { PR_TIMEOUT_MS, writePr } from "../stations/pr.ts";
 import { REVIEW_TIMEOUT_MS, type ReviewResult } from "../stations/review.ts";
-import { REPLY_TIMEOUT_MS, WORK_TIMEOUT_MS, asLoopResult, resumeWork, work, type WorkResult, type WorkRun } from "../stations/work.ts";
+import type { SavedSession } from "../saved-session.ts";
+import type { Transcript } from "../sandbox.ts";
+import {
+  REPLY_TIMEOUT_MS, WORK_TIMEOUT_MS, asLoopResult, resumeWork, work, type Continue, type WorkResult, type WorkRun,
+} from "../stations/work.ts";
 import {
   CI_NOTE, FAILED, HEADLINE, LINK, PR_SETTING, REPLY_TAKEN, REQUEST_TAKEN, SAFE, TAKE_ALL, closing, decideBody, handOff, reviewStep, utcTime,
 } from "../voice.ts";
@@ -31,8 +35,15 @@ export type ShipTicketDeps = {
   pr: PrDeps;
   // Opt-in: a token for the push and PR of a finished run, so the PR's CI runs without approval.
   appToken?: () => Promise<string>;
-  // The working session; with `resume`, it continues that Claude session in the job's sandbox.
-  runWork(a: AgentInput & { resume?: string }): Promise<{ result: WorkResult; sessionId: string | null }>;
+  // The working session; with `resume`, it continues that Claude session in the job's sandbox, and with `restore`
+  // it first writes an earlier job's transcript of it there.
+  runWork(a: AgentInput & { resume?: string; restore?: Transcript }): Promise<{ result: WorkResult; sessionId: string | null }>;
+  // The ticket's working session kept between jobs, so a later reply continues it. Save reads the transcript
+  // from the job's sandbox. Without it every job starts a fresh session from the ledger.
+  sessions?: {
+    load(issueId: string): Promise<SavedSession | null>;
+    save(issueId: string, s: { sessionId: string; branch: string; readUntil: string }): Promise<void>;
+  };
   runReview(a: AgentInput): Promise<ReviewResult>;
   runPr(a: AgentInput): Promise<PrText>;
   // The session's job card and live line; never throws.
@@ -200,7 +211,21 @@ export async function shipTicket(
     const last = kit.messages.filter((m) => m.from === "person").at(-1);
     const request = last && Date.parse(last.at) >= Date.parse(requestedAt) - MATCH_MS ? last.body : null;
     const inTriage = ticket.state.type === "triage";
-    const r0 = run = await section("Work", () => work(ticket, kit, deps, isStopped, { inTriage, ledger: ledgerBody, request }));
+    // A reply to an earlier job continues its session, with every person message that session has not read.
+    let saved: Continue | undefined;
+    if (deps.sessions && request !== null) {
+      try {
+        const s = await deps.sessions.load(issueId);
+        const unread = s ? kit.messages.filter((m) => m.from === "person" && Date.parse(m.at) > Date.parse(s.readUntil)) : [];
+        if (s && unread.length > 0) {
+          saved = {
+            sessionId: s.sessionId, branch: s.branch, restore: { dir: s.dir, transcript: s.transcript },
+            prompt: buildReplyPrompt(unread.map((m) => m.body).join("\n\n")),
+          };
+        }
+      } catch (err) { deps.log("reading the saved session", err); }
+    }
+    const r0 = run = await section("Work", () => work(ticket, kit, deps, isStopped, { inTriage, ledger: ledgerBody, request, saved }));
 
     // Each round of decisions: post it, leave In Progress, and wait for a reply to resume with.
     // After the first round, a reply counts from the last one taken, so one sent while the session resumed is not missed.
@@ -430,6 +455,11 @@ export async function shipTicket(
   } catch (err) {
     deps.log("reporting", err);
     return "failed"; // reported is still false, so cleanup tries again.
+  }
+  // After the closing post, so it does not wait on this; a reply's queued job starts only once this one ends.
+  if (deps.sessions && run?.sessionId && run.choice) {
+    const readUntil = kit.messages.filter((m) => m.from === "person").at(-1)?.at ?? requestedAt;
+    await bestEffort("saving the session", deps.sessions.save(issueId, { sessionId: run.sessionId, branch: run.choice.branch, readUntil }));
   }
   return end ?? outcome!.kind;
 }

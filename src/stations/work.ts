@@ -4,7 +4,7 @@ import { decisionSchema } from "../ledger.ts";
 import type { Ticket } from "../linear.ts";
 import { checkSchema, chooseBranch, WONTFIX_WHY, type resultSchema } from "../outcome.ts";
 import { buildWorkPrompt } from "../prompt.ts";
-import type { Station } from "../sandbox.ts";
+import type { Station, Transcript } from "../sandbox.ts";
 import { decideBody } from "../voice.ts";
 import { countWork, type Work } from "./implement.ts";
 
@@ -38,14 +38,18 @@ export type WorkResult = z.infer<typeof workSchema>;
 export const WORK_STATION: Station<WorkResult> = { name: "work", model: WORK_MODEL, schema: workSchema, timeoutMs: WORK_TIMEOUT_MS };
 
 export type WorkRun = Omit<Work, "result"> & { result?: WorkResult; sessionId: string | null };
-type RunWork = (a: AgentInput & { resume?: string }) => Promise<{ result: WorkResult; sessionId: string | null }>;
+type RunWork = (a: AgentInput & { resume?: string; restore?: Transcript }) => Promise<{ result: WorkResult; sessionId: string | null }>;
+
+// An earlier job's working session to continue, with the person messages it has not read as a reply.
+export type Continue = { sessionId: string; branch: string; restore: Transcript; prompt: string };
 
 // The working session on the ticket's branch: it reads the request and decides what to do. Counts what it added.
+// With `saved` on the same branch it continues that session instead, and starts a fresh one only if that fails.
 export async function work(
   ticket: Ticket, kit: Kit,
   deps: { git: Pick<GitDeps, "lookBranch" | "prepareBranch" | "head" | "countCommits">; runWork: RunWork },
   isStopped: () => Promise<boolean>,
-  o: { inTriage: boolean; ledger: string | null; request: string | null; limitMs?: number },
+  o: { inTriage: boolean; ledger: string | null; request: string | null; limitMs?: number; saved?: Continue },
 ): Promise<WorkRun> {
   const { git } = deps;
   const run: WorkRun = { newCommits: 0, toDeliver: 0, error: false, stopped: false, sessionId: null };
@@ -53,8 +57,24 @@ export async function work(
   try {
     run.choice = chooseBranch(ticket.branchName, git.lookBranch);
     start = await git.prepareBranch(run.choice);
-    kit.log("running the agent");
-    const out = await kit.watch(run.choice.branch, buildWorkPrompt(ticket, kit.messages, kit.me, o), o.limitMs ?? WORK_TIMEOUT_MS, (a) => deps.runWork(a));
+    const limitMs = o.limitMs ?? WORK_TIMEOUT_MS;
+    let out: Awaited<ReturnType<RunWork>> | undefined;
+    const saved = o.saved?.branch === run.choice.branch ? o.saved : undefined;
+    if (saved) {
+      kit.log("resuming the saved session");
+      try {
+        out = await kit.watch(run.choice.branch, saved.prompt, limitMs,
+          (a) => deps.runWork({ ...a, resume: saved.sessionId, restore: saved.restore }));
+      } catch (err) {
+        kit.log("resuming the saved session", err);
+        // A stop is not retried: the check below reports it.
+        if (await isStopped()) throw err;
+      }
+    }
+    if (!out) {
+      kit.log("running the agent");
+      out = await kit.watch(run.choice.branch, buildWorkPrompt(ticket, kit.messages, kit.me, o), limitMs, (a) => deps.runWork(a));
+    }
     run.result = out.result;
     run.sessionId = out.sessionId;
   } catch (err) {

@@ -314,3 +314,16 @@ Links on `uploads.linear.app` answer 401 without a token, so an agent could not 
 | The app's client-credentials token is accepted by `uploads.linear.app` | **not tested** |
 | Whether `uploads.linear.app` serves the file or redirects to signed storage | **not tested**: both are handled |
 | `base64 -d` exists in the sandbox and the agent opens the copy with its Read tool | **not tested** |
+
+## The saved session (BAZ-195)
+
+A ticket's working Claude session is kept between jobs, sealed (AES-256-GCM, key from the Linear client secret) on `refs/factory/sessions/<issueId>` in the target repo, so a reply after a job ended continues the same conversation without a lingering runner. The setup action now keeps npm's download cache between jobs and skips apt when the runner already has `bwrap`. Unit tests cover the sealing, the store against a local bare remote, the sandbox's export and restore with a real shell, and the line's load, resume, fallback and save with fakes. I'm an agent and had no access to GitHub or Linear while building this, so every check below is unverified.
+
+| Check | Result |
+|---|---|
+| `github.token` can push and fetch `refs/factory/sessions/*` on the target repo, and no workflow or ruleset reacts to the ref | **not tested** |
+| The worktree path, and so Claude's project directory, is the same in the next job, and `claude --resume` finds the restored transcript there | **not tested**: a mismatch falls back to a fresh session |
+| A reply after an answer, a needs-info triage or a PR continues the saved session and does not ask a settled question again | **not tested** |
+| How long a reply's new job takes to start, before and after the npm cache and the apt skip | **not measured** |
+| The npm cache restores on a second run of the setup action and `npm ci` still verifies against the lockfile | **not tested** |
+
